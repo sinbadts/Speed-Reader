@@ -38,11 +38,11 @@ Do this after the first pull request has been merged into `main`.
 
 In the app, tap **Help**. It has the steps and a **Copy the script** button. Short version:
 
-1. Shortcuts app → **+** → name it **Send to Speed Reader**.
-2. Turn on **Show in Share Sheet** and let it receive **Safari web pages**.
-3. Add **Run JavaScript on Web Page** and replace the sample code with the copied script.
-4. Add **Copy to Clipboard**. Optionally add **Show Notification**: "Copied. Open Speed Reader and tap Paste."
-5. iPhone **Settings → Apps → Shortcuts → Advanced → Allow Running Scripts** → on.
+1. iPhone **Settings** → search **Allow Running Scripts** → turn it on.
+2. Shortcuts app → **+** → search actions for **Run JavaScript on Webpage** → paste the copied script in place of the sample code.
+3. Add **Copy to Clipboard** below it.
+4. Tap **ⓘ / Details** → turn on **Show in Share Sheet** → in the new "Receive" box at the top, keep only **Safari web pages**.
+5. Make sure the JavaScript action reads **Run JavaScript on Shortcut Input**. Rename the shortcut **Send to Speed Reader**.
 
 To use it: in Safari, **Share → Send to Speed Reader**, then open Speed Reader and tap **Paste from clipboard**.
 

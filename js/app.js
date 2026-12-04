@@ -9,7 +9,7 @@ import { exportBackup, importBackup } from './backup.js';
 import { h, toast, modal, getSettings, saveSettings, applyTheme } from './ui.js';
 import { SHORTCUT_SCRIPT } from './shortcut-script.js';
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.0.1';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -418,14 +418,22 @@ function renderHelp() {
   } }, 'Copy the script');
   page.append(h('section', { class: 'card' }, h('h2', {}, 'Send articles from Safari (one-time setup)'),
     h('p', { class: 'small' }, 'This works for sites you are logged in to, like the New York Times, because it reads the page you already have open.'),
+    h('p', { class: 'small' }, h('strong', {}, 'A. Allow scripts (once)')),
     h('ol', {},
-      h('li', {}, 'Tap "Copy the script" below.'),
-      h('li', {}, 'Open the Shortcuts app and tap + to make a new shortcut. Name it "Send to Speed Reader".'),
-      h('li', {}, 'Tap the ⓘ (or the shortcut name at the top) and turn on "Show in Share Sheet". Set it to receive Safari web pages.'),
-      h('li', {}, 'Add the action "Run JavaScript on Web Page". Delete the sample code in it and paste the script.'),
-      h('li', {}, 'Add the action "Copy to Clipboard" (it uses the JavaScript result).'),
-      h('li', {}, 'Optional: add "Show Notification" with the text "Copied. Open Speed Reader and tap Paste."'),
-      h('li', {}, 'In the iPhone Settings app: Apps → Shortcuts → Advanced → turn on "Allow Running Scripts".')),
+      h('li', {}, 'Open the Settings app. Pull down on the main screen to show the search box.'),
+      h('li', {}, 'Search for "Allow Running Scripts", tap it, and turn it on (it is under Shortcuts → Advanced).')),
+    h('p', { class: 'small' }, h('strong', {}, 'B. Build the shortcut')),
+    h('ol', {},
+      h('li', {}, 'Tap "Copy the script" below, then open the Shortcuts app.'),
+      h('li', {}, 'Tap + (top right) to start a new shortcut.'),
+      h('li', {}, 'Tap the search box at the bottom (Search Actions), type "javascript", and tap "Run JavaScript on Webpage".'),
+      h('li', {}, 'Tap inside the grey code box, select all the sample code, delete it, and paste.'),
+      h('li', {}, 'Search again for "Copy to Clipboard" and tap it so it goes below the JavaScript action.'),
+      h('li', {}, 'Tap the ⓘ / Details button (at the bottom, or in the menu under the shortcut name at the top). Turn on "Show in Share Sheet" and tap Done.'),
+      h('li', {}, 'A new box appears at the top: "Receive … input from Share Sheet". Tap the blue words after "Receive", untick everything except "Safari web pages", and tap Done.'),
+      h('li', {}, 'Check that the JavaScript action says "Run JavaScript on Shortcut Input". If not, tap that word and choose "Shortcut Input".'),
+      h('li', {}, 'Tap the name at the top, rename it "Send to Speed Reader", and tap Done.')),
+    h('p', { class: 'muted small' }, 'Apple sometimes moves these buttons between iOS versions. These steps were checked against Apple\'s iOS 26 guide.'),
     h('p', { class: 'small' }, h('strong', {}, 'To use it: '), 'on an article in Safari, tap Share → Send to Speed Reader (allow it the first time). Then open Speed Reader and tap "Paste from clipboard", then tap Paste.'),
     copyBtn,
     h('pre', { class: 'script' }, SHORTCUT_SCRIPT),
