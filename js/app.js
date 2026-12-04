@@ -7,9 +7,9 @@ import { renderStats } from './stats.js';
 import { buildQuiz } from './quiz.js';
 import { exportBackup, importBackup } from './backup.js';
 import { h, toast, modal, getSettings, saveSettings, applyTheme } from './ui.js';
-import { SHORTCUT_SCRIPT } from './shortcut-script.js';
+import { SHORTCUT_SCRIPT, oneTapScript } from './shortcut-script.js';
 
-export const APP_VERSION = '1.0.2';
+export const APP_VERSION = '1.0.3';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -19,6 +19,7 @@ function navigate(hash) {
 }
 
 async function route() {
+  if (location.hash.startsWith('#import=')) { await importFromHash(); return; }
   if (cleanup) { const c = cleanup; cleanup = null; await c(); }
   view.replaceChildren();
   window.scrollTo(0, 0);
@@ -45,12 +46,13 @@ async function route() {
 }
 
 // ---------- saving new items ----------
-async function saveDoc({ title, text, source = '', chapters = null }) {
+async function saveDoc({ title, text, source = '', chapters = null }, { reuseExisting = false } = {}) {
   const clean = cleanText(text);
   const wordCount = countWords(clean);
   if (wordCount < 1) throw new Error('There is no text to save.');
   if (source) {
     const existing = (await db.listDocs()).find((d) => d.source === source);
+    if (existing && reuseExisting) return existing.id;
     if (existing) {
       const choice = await modal({
         title: 'Already in your library',
@@ -412,11 +414,32 @@ function renderHelp() {
       h('li', {}, 'Open Speed Reader from the new icon. It now works offline, even in airplane mode.')),
     h('p', { class: 'muted small' }, 'Note: the home-screen app keeps its own library, separate from this app opened in Safari. Use the home-screen icon for reading.')));
 
+  const appUrl = location.origin + location.pathname;
+  const oneTap = oneTapScript(appUrl);
+  const copyOneTap = h('button', { class: 'btn primary', onclick: async () => {
+    try { await navigator.clipboard.writeText(oneTap); toast('One-tap script copied.'); }
+    catch (_) { toast('Could not copy. Select the script text below and copy it.'); }
+  } }, 'Copy the one-tap script');
+  page.append(h('section', { class: 'card' }, h('h2', {}, 'One tap from Safari (recommended)'),
+    h('p', { class: 'small' }, 'Share an article from Safari and Speed Reader opens in a Safari tab with the article loaded and ready to read. Works for sites you are logged in to, like the NYT.'),
+    h('p', { class: 'small' }, h('strong', {}, 'If you already made the "Send to Speed Reader" shortcut, change it like this:')),
+    h('ol', {},
+      h('li', {}, 'Tap "Copy the one-tap script" below, then open the Shortcuts app.'),
+      h('li', {}, 'Touch and hold "Send to Speed Reader" and tap Edit.'),
+      h('li', {}, 'Tap inside the JavaScript box, select all the old script, and paste.'),
+      h('li', {}, 'Remove "Copy to Clipboard" (and "Show Notification" if you added it): tap the ⓧ on the action, or swipe it to the left.'),
+      h('li', {}, 'Tap Search Actions at the bottom, type "Open URLs", and tap it so it goes below the JavaScript action. It should read "Open JavaScript Result".'),
+      h('li', {}, 'Tap Done.')),
+    h('p', { class: 'small' }, h('strong', {}, 'Making it from scratch? '), 'Follow the steps in the next box, but paste the one-tap script and use "Open URLs" instead of "Copy to Clipboard".'),
+    h('p', { class: 'small' }, h('strong', {}, 'Good to know: '), 'Safari keeps its own Speed Reader library, separate from the home-screen icon. Read your shared articles in Safari. Safari can clear a website\'s saved data if you don\'t open it for about a week, so use Settings → Save backup now and then.'),
+    copyOneTap,
+    h('pre', { class: 'script' }, oneTap)));
+
   const copyBtn = h('button', { class: 'btn primary', onclick: async () => {
     try { await navigator.clipboard.writeText(SHORTCUT_SCRIPT); toast('Script copied.'); }
     catch (_) { toast('Could not copy. Select the script text below and copy it.'); }
   } }, 'Copy the script');
-  page.append(h('section', { class: 'card' }, h('h2', {}, 'Send articles from Safari (one-time setup)'),
+  page.append(h('section', { class: 'card' }, h('h2', {}, 'Copy-and-paste version (for the home-screen app)'),
     h('p', { class: 'small' }, 'This works for sites you are logged in to, like the New York Times, because it reads the page you already have open.'),
     h('p', { class: 'small' }, h('strong', {}, 'A. Allow scripts (once)')),
     h('ol', {},
@@ -448,7 +471,24 @@ function renderHelp() {
   view.append(page);
 }
 
-// ---------- Shortcut / link entry: ?text=...&title=...&url=... ----------
+// ---------- One-tap Shortcut entry: #import=<title \n url \n\n text> ----------
+// The article travels after the # so it never leaves the phone (browsers don't send
+// that part of a web address to the server).
+async function importFromHash() {
+  let raw = '';
+  try { raw = decodeURIComponent(location.hash.slice('#import='.length)); } catch (_) { raw = ''; }
+  history.replaceState(null, '', location.pathname + '#/');
+  if (!raw.trim()) { toast('Nothing came through from Safari. Try sharing again.'); route(); return; }
+  try {
+    const id = await saveDoc(parsePasted(raw), { reuseExisting: true });
+    if (id) history.replaceState(null, '', `${location.pathname}#/read/${id}`);
+  } catch (e) {
+    toast('Could not open that article: ' + e.message, { ms: 6000 });
+  }
+  route();
+}
+
+// ---------- Link entry: ?text=...&title=...&url=... ----------
 async function handleIncoming() {
   const q = new URLSearchParams(location.search);
   if (!q.has('text') && !q.has('paste')) return false;
