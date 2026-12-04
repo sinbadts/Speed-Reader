@@ -9,7 +9,7 @@ import { exportBackup, importBackup } from './backup.js';
 import { h, toast, modal, getSettings, saveSettings, applyTheme } from './ui.js';
 import { SHORTCUT_SCRIPT } from './shortcut-script.js';
 
-export const APP_VERSION = '1.0.1';
+export const APP_VERSION = '1.0.2';
 const view = document.getElementById('view');
 let cleanup = null;
 
