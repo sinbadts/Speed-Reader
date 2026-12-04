@@ -22,15 +22,15 @@ Later stages (not built yet): browsing Project Gutenberg inside the app, notes, 
 
 Do this after the first pull request has been merged into `main`.
 
-1. On a computer, open <https://github.com/sinbadts/speed-reader>.
+1. On a computer, open <https://github.com/sinbadts/Speed-Reader>.
 2. Click **Settings** (top of the page), then **Pages** in the left menu.
 3. Under **Build and deployment → Source**, choose **Deploy from a branch**.
 4. Under **Branch**, choose **main** and **/ (root)**, then click **Save**.
-5. Wait 1–2 minutes and refresh. The page shows the address: **https://sinbadts.github.io/speed-reader/**
+5. Wait 1–2 minutes and refresh. The page shows the address: **https://sinbadts.github.io/Speed-Reader/**
 
 ### 2. Put it on your iPhone home screen
 
-1. On the iPhone, open **https://sinbadts.github.io/speed-reader/** in **Safari**.
+1. On the iPhone, open **https://sinbadts.github.io/Speed-Reader/** in **Safari**.
 2. Tap the **Share** button (square with an arrow), scroll down, tap **Add to Home Screen**, then **Add**.
 3. Open **Speed Reader** from the new icon. Always use this icon; it keeps its own library, separate from Safari.
 
