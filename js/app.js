@@ -1,0 +1,485 @@
+// App entry: routing and the library / add / quiz / settings / help screens.
+import { db, uid, requestPersistence } from './db.js';
+import { cleanText, countWords, splitTitle, tokenize, formatDuration } from './text.js';
+import { importFromUrl, importEpub, importPdf } from './importers.js';
+import { renderReader } from './reader.js';
+import { renderStats } from './stats.js';
+import { buildQuiz } from './quiz.js';
+import { exportBackup, importBackup } from './backup.js';
+import { h, toast, modal, getSettings, saveSettings, applyTheme } from './ui.js';
+import { SHORTCUT_SCRIPT } from './shortcut-script.js';
+
+export const APP_VERSION = '1.0.0';
+const view = document.getElementById('view');
+let cleanup = null;
+
+function navigate(hash) {
+  if (location.hash === hash) route();
+  else location.hash = hash;
+}
+
+async function route() {
+  if (cleanup) { const c = cleanup; cleanup = null; await c(); }
+  view.replaceChildren();
+  window.scrollTo(0, 0);
+  const hash = location.hash || '#/';
+  const [path, query] = hash.slice(1).split('?');
+  const params = new URLSearchParams(query || '');
+  const parts = path.split('/').filter(Boolean);
+  document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === `#/${parts[0] || ''}`));
+  try {
+    switch (parts[0]) {
+      case 'read': cleanup = await renderReader(view, parts[1], 'rsvp', navigate); break;
+      case 'guide': cleanup = await renderReader(view, parts[1], 'guide', navigate); break;
+      case 'add': await renderAdd(params); break;
+      case 'stats': await renderStats(view); break;
+      case 'settings': await renderSettings(); break;
+      case 'help': renderHelp(); break;
+      case 'quiz': await renderQuiz(parts[1], params); break;
+      default: await renderLibrary();
+    }
+  } catch (e) {
+    console.error(e);
+    view.append(h('div', { class: 'page' }, h('p', { class: 'error' }, 'Something went wrong: ' + e.message)));
+  }
+}
+
+// ---------- saving new items ----------
+async function saveDoc({ title, text, source = '', chapters = null }) {
+  const clean = cleanText(text);
+  const wordCount = countWords(clean);
+  if (wordCount < 1) throw new Error('There is no text to save.');
+  if (source) {
+    const existing = (await db.listDocs()).find((d) => d.source === source);
+    if (existing) {
+      const choice = await modal({
+        title: 'Already in your library',
+        body: `"${existing.title}" came from the same place. Open that one, or add this as a new copy?`,
+        buttons: [{ label: 'Add copy', value: 'add' }, { label: 'Open existing', value: 'open', primary: true }],
+      });
+      if (choice === 'open') return existing.id;
+      if (choice !== 'add') return null;
+    }
+  }
+  const doc = {
+    id: uid(), title: (title || 'Untitled').trim().slice(0, 200), source, text: clean, wordCount,
+    position: 0, chapters, addedAt: Date.now(), lastReadAt: null, finishedAt: null,
+  };
+  await db.put('docs', doc);
+  requestPersistence();
+  return doc.id;
+}
+
+// Text from the Shortcut looks like: title, URL, blank line, article.
+function parsePasted(raw) {
+  const text = raw.replace(/\r\n?/g, '\n').trim();
+  const lines = text.split('\n');
+  if (lines.length > 2 && /^https?:\/\/\S+$/.test(lines[1].trim()) && lines[0].trim().length <= 200) {
+    return { title: lines[0].trim(), source: lines[1].trim(), text: lines.slice(2).join('\n') };
+  }
+  const { title, body } = splitTitle(text);
+  return { title, source: '', text: body };
+}
+
+async function pasteFromClipboard() {
+  let raw = '';
+  try {
+    raw = await navigator.clipboard.readText();
+  } catch (_) {
+    toast('Could not read the clipboard. Long-press in the text box below and choose Paste.', { ms: 6000 });
+    navigate('#/add?focus=paste');
+    return;
+  }
+  if (!raw || !raw.trim()) { toast('The clipboard is empty.'); return; }
+  const parsed = parsePasted(raw);
+  const id = await saveDoc(parsed);
+  if (id) navigate(`#/read/${id}`);
+}
+
+// ---------- Library ----------
+async function renderLibrary() {
+  const [docs, settings, lastBackupAt, sessions] = await Promise.all([
+    db.listDocs(), getSettings(), db.getKV('lastBackupAt', 0), db.all('sessions'),
+  ]);
+  const page = h('div', { class: 'page' });
+  page.append(h('div', { class: 'title-row' }, h('h1', {}, 'Library'),
+    h('a', { href: '#/help', class: 'chip' }, 'Help')));
+
+  // Remind about backups: iPhone can clear website data for apps that are not used for a while.
+  const days = lastBackupAt ? Math.floor((Date.now() - lastBackupAt) / 86400000) : null;
+  if (docs.length && (days === null || days >= 7) && sessions.length) {
+    page.append(h('div', { class: 'banner' },
+      h('span', {}, days === null ? 'You have never backed up your library.' : `Last backup was ${days} days ago.`),
+      h('button', { class: 'btn small', onclick: async () => { const r = await exportBackup(); if (!r.cancelled) { toast('Backup saved.'); route(); } } }, 'Back up now')));
+  }
+
+  page.append(h('div', { class: 'big-actions' },
+    h('button', { class: 'btn primary big', onclick: pasteFromClipboard }, '📋 Paste from clipboard'),
+    h('a', { class: 'btn big', href: '#/add' }, '＋ Add text, link or file')));
+
+  if (!docs.length) {
+    page.append(h('div', { class: 'empty' },
+      h('p', {}, 'Nothing here yet.'),
+      h('p', { class: 'muted' }, 'Copy an article and tap "Paste from clipboard", or add an EPUB or PDF. '),
+      h('button', { class: 'btn', onclick: addSample }, 'Try a short sample')));
+  }
+
+  const list = h('ul', { class: 'doc-list' });
+  for (const d of docs) {
+    const pct = d.wordCount > 1 ? Math.round((d.position / (d.wordCount - 1)) * 100) : 0;
+    const leftMs = ((d.wordCount - d.position) / settings.wpm) * 60000;
+    const status = d.finishedAt && pct >= 99 ? 'Finished' : `${pct}% · ${formatDuration(leftMs)} left`;
+    const open = () => navigate(`#/${d.lastMode === 'guide' ? 'guide' : 'read'}/${d.id}`);
+    list.append(h('li', { class: 'doc' },
+      h('button', { class: 'doc-main', onclick: open },
+        h('div', { class: 'doc-title' }, d.title),
+        h('div', { class: 'doc-meta' }, `${d.wordCount.toLocaleString()} words · ${status}`),
+        h('div', { class: 'bar' }, h('div', { class: 'bar-fill', style: { width: pct + '%' } }))),
+      h('button', { class: 'doc-more', 'aria-label': 'More options', onclick: () => docMenu(d) }, '⋯')));
+  }
+  page.append(list);
+  view.append(page);
+}
+
+async function docMenu(d) {
+  const choice = await modal({
+    title: d.title,
+    body: h('p', { class: 'muted small' }, d.source ? `From: ${d.source}` : `Added ${new Date(d.addedAt).toLocaleDateString()}`),
+    buttons: [
+      { label: 'Read (RSVP)', value: 'read', primary: true },
+      { label: 'Guide mode', value: 'guide' },
+      { label: 'Comprehension check', value: 'quiz' },
+      { label: 'Rename', value: 'rename' },
+      { label: 'Start over', value: 'restart' },
+      { label: 'Delete', value: 'delete', danger: true },
+      { label: 'Cancel', value: null },
+    ],
+  });
+  if (choice === 'read') navigate(`#/read/${d.id}`);
+  else if (choice === 'guide') navigate(`#/guide/${d.id}`);
+  else if (choice === 'quiz') navigate(`#/quiz/${d.id}`);
+  else if (choice === 'rename') {
+    const input = h('input', { type: 'text', value: d.title, class: 'input' });
+    const ok = await modal({ title: 'Rename', body: input, buttons: [{ label: 'Cancel', value: false }, { label: 'Save', value: true, primary: true }] });
+    if (ok && input.value.trim()) {
+      const full = await db.get('docs', d.id);
+      full.title = input.value.trim();
+      await db.put('docs', full);
+      route();
+    }
+  } else if (choice === 'restart') {
+    const full = await db.get('docs', d.id);
+    full.position = 0;
+    full.finishedAt = null;
+    await db.put('docs', full);
+    route();
+  } else if (choice === 'delete') {
+    const ok = await modal({
+      title: 'Delete this item?',
+      body: `"${d.title}" will be removed from this phone. Your reading stats are kept. This cannot be undone unless it is in a backup file.`,
+      buttons: [{ label: 'Keep it', value: false, primary: true }, { label: 'Delete', value: true, danger: true }],
+    });
+    if (ok) { await db.del('docs', d.id); toast('Deleted.'); route(); }
+  }
+}
+
+async function addSample() {
+  const text = `Speed reading with RSVP
+
+RSVP stands for rapid serial visual presentation. Instead of moving your eyes across a line, the words come to you, one at a time, in the same spot on the screen. The red letter marks the point your eye should rest on.
+
+Most people read between two hundred and three hundred words per minute. Much of that time is spent moving the eyes and jumping back to words already read. When the words come to you, those movements go away.
+
+Start at a speed that feels easy. Raise it a little at a time. If you lose the thread, tap to pause, read the sentence shown under the word, and tap again to carry on.
+
+When you finish an item you can take a short check of what you remember. Your speed and scores are kept on the Stats page, so you can see your progress over the next two weeks.`;
+  const parsed = parsePasted(text);
+  const id = await saveDoc({ ...parsed, source: 'sample' });
+  if (id) navigate(`#/read/${id}`);
+}
+
+// ---------- Add ----------
+async function renderAdd(params) {
+  const page = h('div', { class: 'page' }, h('h1', {}, 'Add'));
+
+  // Paste
+  const titleIn = h('input', { type: 'text', class: 'input', placeholder: 'Title (optional)' });
+  const textIn = h('textarea', { class: 'input', rows: 8, placeholder: 'Paste or type text here…' });
+  page.append(h('section', { class: 'card' },
+    h('h2', {}, 'Paste text'),
+    h('button', { class: 'btn primary', onclick: pasteFromClipboard }, '📋 Paste from clipboard and start'),
+    h('p', { class: 'muted small' }, 'Or paste into the box:'),
+    titleIn, textIn,
+    h('button', { class: 'btn', onclick: async () => {
+      if (!textIn.value.trim()) { toast('The box is empty.'); return; }
+      const parsed = titleIn.value.trim() ? { title: titleIn.value.trim(), text: textIn.value, source: '' } : parsePasted(textIn.value);
+      const id = await saveDoc(parsed);
+      if (id) navigate(`#/read/${id}`);
+    } }, 'Save and read')));
+
+  // URL
+  const urlIn = h('input', { type: 'url', class: 'input', placeholder: 'https://…', autocapitalize: 'off' });
+  const urlBtn = h('button', { class: 'btn' }, 'Load');
+  urlBtn.addEventListener('click', async () => {
+    const url = urlIn.value.trim();
+    if (!/^https?:\/\//.test(url)) { toast('Enter a full web address starting with https://'); return; }
+    urlBtn.disabled = true; urlBtn.textContent = 'Loading…';
+    try {
+      const r = await importFromUrl(url);
+      const id = await saveDoc(r);
+      if (id) navigate(`#/read/${id}`);
+    } catch (e) {
+      modal({ title: 'Could not load that page', body: e.message });
+    } finally { urlBtn.disabled = false; urlBtn.textContent = 'Load'; }
+  });
+  page.append(h('section', { class: 'card' },
+    h('h2', {}, 'Load a web address'),
+    h('p', { class: 'muted small' }, 'Works only for sites that allow it — most news sites do not. For those, use the Safari Shortcut (see Help) or copy and paste.'),
+    h('div', { class: 'row' }, urlIn, urlBtn)));
+
+  // Files
+  const status = h('p', { class: 'muted small' });
+  const fileIn = h('input', { type: 'file', accept: '.epub,.pdf,.txt,application/epub+zip,application/pdf,text/plain', class: 'file-input' });
+  fileIn.addEventListener('change', async () => {
+    const file = fileIn.files[0];
+    if (!file) return;
+    status.textContent = `Opening ${file.name}…`;
+    try {
+      let r;
+      if (/\.epub$/i.test(file.name) || file.type === 'application/epub+zip') r = await importEpub(file);
+      else if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
+        r = await importPdf(file, (p, n) => { status.textContent = `Reading page ${p} of ${n}…`; });
+      } else r = { title: file.name.replace(/\.txt$/i, ''), text: await file.text(), source: file.name };
+      const id = await saveDoc(r);
+      status.textContent = '';
+      if (id) navigate(`#/read/${id}`);
+    } catch (e) {
+      console.error(e);
+      status.textContent = '';
+      modal({ title: 'Could not open that file', body: e.message });
+    }
+    fileIn.value = '';
+  });
+  page.append(h('section', { class: 'card' },
+    h('h2', {}, 'Open a book or document'),
+    h('p', { class: 'muted small' }, 'EPUB, PDF or plain text from Files, iCloud Drive, or downloads. Copy-protected (DRM) books such as Kindle or Apple Books purchases cannot be opened.'),
+    h('label', { class: 'btn' }, 'Choose file…', fileIn),
+    status));
+
+  page.append(h('p', { class: 'muted small center' }, h('a', { href: '#/help' }, 'How to send articles from Safari (including NYT and other sites you log in to)')));
+  view.append(page);
+  if (params.get('focus') === 'paste') textIn.focus();
+}
+
+// ---------- Quiz ----------
+async function renderQuiz(docId, params) {
+  const doc = await db.get('docs', docId);
+  const page = h('div', { class: 'page' });
+  view.append(page);
+  if (!doc) { page.append(h('p', {}, 'That item is no longer in your library.')); return; }
+  const { words } = tokenize(doc.text);
+  let to = params.has('to') ? Number(params.get('to')) : (doc.position > 50 ? doc.position : words.length - 1);
+  let from = params.has('from') ? Number(params.get('from')) : Math.max(0, to - 1500);
+  if (to - from < 1500 && params.has('from')) from = Math.max(0, to - 1500); // use a decent-sized passage
+  page.append(h('h1', {}, 'Comprehension check'), h('p', { class: 'muted small' }, doc.title));
+  const questions = to - from >= 60 ? buildQuiz(words.slice(from, to + 1), 4) : [];
+  const settings = await getSettings();
+
+  let score = 0, selfRating = 0;
+  if (!questions.length) {
+    page.append(h('p', {}, 'There is not enough text read yet to make questions. You can still rate how well you understood it.'));
+  } else {
+    page.append(h('p', { class: 'muted small' }, 'Pick the missing word. Questions come from the part you just read.'));
+  }
+  questions.forEach((q, n) => {
+    const box = h('div', { class: 'card quiz-q' }, h('p', {}, `${n + 1}. ${q.prompt}`));
+    const btns = q.choices.map((c) => h('button', { class: 'btn choice' }, c));
+    btns.forEach((b) => b.addEventListener('click', () => {
+      if (box.dataset.done) return;
+      box.dataset.done = '1';
+      const right = b.textContent === q.answer;
+      if (right) score++;
+      btns.forEach((x) => {
+        x.disabled = true;
+        if (x.textContent === q.answer) { x.classList.add('correct'); x.textContent = '✓ ' + x.textContent; }
+      });
+      if (!right) { b.classList.add('wrong'); b.textContent = '✗ ' + b.textContent; }
+    }));
+    box.append(h('div', { class: 'choices' }, btns));
+    page.append(box);
+  });
+
+  const ratingRow = h('div', { class: 'rating' }, [1, 2, 3, 4, 5].map((n) => {
+    const b = h('button', { class: 'btn choice' }, String(n));
+    b.addEventListener('click', () => {
+      selfRating = n;
+      ratingRow.querySelectorAll('button').forEach((x) => x.classList.toggle('selected', x === b));
+    });
+    return b;
+  }));
+  const recall = h('textarea', { class: 'input', rows: 3, placeholder: 'Optional: the main point in a sentence or two' });
+  page.append(h('div', { class: 'card' },
+    h('h2', {}, 'How well did you understand it?'),
+    h('p', { class: 'muted small' }, '1 = lost me, 5 = got all of it'),
+    ratingRow, recall,
+    h('button', { class: 'btn primary', onclick: async () => {
+      await db.put('quizzes', {
+        id: uid(), docId, at: Date.now(), score, total: questions.length,
+        questions: questions.length, selfRating, recall: recall.value.trim(), wpm: settings.wpm,
+      });
+      toast(questions.length ? `Saved: ${score} of ${questions.length} right.` : 'Saved.');
+      navigate('#/stats');
+    } }, 'Save result')));
+}
+
+// ---------- Settings ----------
+async function renderSettings() {
+  const s = await getSettings();
+  const page = h('div', { class: 'page' }, h('h1', {}, 'Settings'));
+
+  const num = (label, key, min, max, step, suffix = '') => {
+    const out = h('span', { class: 'value' }, `${s[key]}${suffix}`);
+    const input = h('input', { type: 'range', min, max, step, value: s[key] });
+    input.addEventListener('input', () => { out.textContent = `${input.value}${suffix}`; });
+    input.addEventListener('change', () => saveSettings({ [key]: Number(input.value) }));
+    return h('label', { class: 'setting' }, h('span', {}, label), out, input);
+  };
+  const check = (label, key) => {
+    const input = h('input', { type: 'checkbox' });
+    input.checked = !!s[key];
+    input.addEventListener('change', () => saveSettings({ [key]: input.checked }));
+    return h('label', { class: 'setting check' }, input, h('span', {}, label));
+  };
+  const theme = h('select', { class: 'input' }, ['dark', 'light', 'sepia'].map((t) => h('option', { value: t }, t[0].toUpperCase() + t.slice(1))));
+  theme.value = s.theme;
+  theme.addEventListener('change', () => saveSettings({ theme: theme.value }));
+
+  page.append(h('section', { class: 'card' }, h('h2', {}, 'Reading'),
+    num('Speed', 'wpm', 100, 1200, 25, ' wpm'),
+    num('Words at a time (RSVP)', 'chunk', 1, 5, 1),
+    num('Words highlighted (Guide)', 'guideChunk', 1, 8, 1),
+    num('Skip buttons jump by', 'skipWords', 5, 50, 5, ' words'),
+    check('Smart pauses (longer on punctuation, long words, new paragraphs)', 'smartPauses'),
+    check('Offer a comprehension check when I finish', 'quizAfterFinish')));
+  page.append(h('section', { class: 'card' }, h('h2', {}, 'Look'),
+    num('RSVP word size', 'fontSize', 24, 80, 2, ' px'),
+    num('Guide text size', 'guideFontSize', 14, 32, 1, ' px'),
+    h('label', { class: 'setting' }, h('span', {}, 'Theme'), theme)));
+
+  // Backup
+  const last = await db.getKV('lastBackupAt', 0);
+  const fileIn = h('input', { type: 'file', accept: '.json,application/json', class: 'file-input' });
+  fileIn.addEventListener('change', async () => {
+    const f = fileIn.files[0];
+    if (!f) return;
+    try {
+      const r = await importBackup(f);
+      modal({ title: 'Backup restored', body: `Added ${r.added} item(s), updated ${r.updated}, kept ${r.kept} newer item(s) already here. Added ${r.sessions} reading session(s) and ${r.quizzes} check result(s). Nothing was deleted.` });
+    } catch (e) {
+      modal({ title: 'Could not restore', body: e.message });
+    }
+    fileIn.value = '';
+  });
+  page.append(h('section', { class: 'card' }, h('h2', {}, 'Backup'),
+    h('p', { class: 'small' }, 'iPhone can clear a web app\'s saved data if it is not used for a while. Save a backup to Files or iCloud Drive now and then.'),
+    h('p', { class: 'muted small' }, last ? `Last backup: ${new Date(last).toLocaleString()}` : 'No backup yet.'),
+    h('div', { class: 'row wrap' },
+      h('button', { class: 'btn primary', onclick: async () => {
+        try {
+          const r = await exportBackup();
+          if (!r.cancelled) { toast(`Backup saved (${r.docs} items).`); route(); }
+        } catch (e) { modal({ title: 'Backup failed', body: e.message }); }
+      } }, 'Save backup…'),
+      h('label', { class: 'btn' }, 'Restore from backup…', fileIn)),
+    h('p', { class: 'muted small' }, 'Restoring adds what is missing and never deletes anything.')));
+
+  let persisted = false;
+  try { persisted = navigator.storage && (await navigator.storage.persisted()); } catch (_) { /* ignore */ }
+  page.append(h('p', { class: 'muted small center' },
+    `Version ${APP_VERSION} · storage ${persisted ? 'protected' : 'not protected (keep backups)'} · `,
+    h('a', { href: '#/help' }, 'Help')));
+  view.append(page);
+}
+
+// ---------- Help ----------
+function renderHelp() {
+  const page = h('div', { class: 'page help' }, h('h1', {}, 'Help'));
+  page.append(h('section', { class: 'card' }, h('h2', {}, 'Put it on your home screen'),
+    h('ol', {},
+      h('li', {}, 'Open this page in Safari.'),
+      h('li', {}, 'Tap the Share button (square with an arrow).'),
+      h('li', {}, 'Scroll down and tap "Add to Home Screen", then "Add".'),
+      h('li', {}, 'Open Speed Reader from the new icon. It now works offline, even in airplane mode.')),
+    h('p', { class: 'muted small' }, 'Note: the home-screen app keeps its own library, separate from this app opened in Safari. Use the home-screen icon for reading.')));
+
+  const copyBtn = h('button', { class: 'btn primary', onclick: async () => {
+    try { await navigator.clipboard.writeText(SHORTCUT_SCRIPT); toast('Script copied.'); }
+    catch (_) { toast('Could not copy. Select the script text below and copy it.'); }
+  } }, 'Copy the script');
+  page.append(h('section', { class: 'card' }, h('h2', {}, 'Send articles from Safari (one-time setup)'),
+    h('p', { class: 'small' }, 'This works for sites you are logged in to, like the New York Times, because it reads the page you already have open.'),
+    h('ol', {},
+      h('li', {}, 'Tap "Copy the script" below.'),
+      h('li', {}, 'Open the Shortcuts app and tap + to make a new shortcut. Name it "Send to Speed Reader".'),
+      h('li', {}, 'Tap the ⓘ (or the shortcut name at the top) and turn on "Show in Share Sheet". Set it to receive Safari web pages.'),
+      h('li', {}, 'Add the action "Run JavaScript on Web Page". Delete the sample code in it and paste the script.'),
+      h('li', {}, 'Add the action "Copy to Clipboard" (it uses the JavaScript result).'),
+      h('li', {}, 'Optional: add "Show Notification" with the text "Copied. Open Speed Reader and tap Paste."'),
+      h('li', {}, 'In the iPhone Settings app: Apps → Shortcuts → Advanced → turn on "Allow Running Scripts".')),
+    h('p', { class: 'small' }, h('strong', {}, 'To use it: '), 'on an article in Safari, tap Share → Send to Speed Reader (allow it the first time). Then open Speed Reader and tap "Paste from clipboard", then tap Paste.'),
+    copyBtn,
+    h('pre', { class: 'script' }, SHORTCUT_SCRIPT),
+    h('p', { class: 'muted small' }, 'Apple News: open the story, tap Share → Copy (or select the text and copy), then Paste in Speed Reader. Some Apple News stories only open in the News app and cannot be copied.')));
+
+  page.append(h('section', { class: 'card' }, h('h2', {}, 'Reading tips'),
+    h('ul', {},
+      h('li', {}, 'Tap the word to pause. While paused you see the whole sentence; tap any word in it to jump there.'),
+      h('li', {}, '⟲ goes back to the start of the sentence. « and » skip a few words.'),
+      h('li', {}, 'Guide mode shows the full text with a moving highlight. It is easier for dense material.'),
+      h('li', {}, 'A plan (my suggestion, not research-based): start where reading feels easy, then raise the speed by 25 wpm when your check scores stay at 3 out of 4 or better.'))));
+  view.append(page);
+}
+
+// ---------- Shortcut / link entry: ?text=...&title=...&url=... ----------
+async function handleIncoming() {
+  const q = new URLSearchParams(location.search);
+  if (!q.has('text') && !q.has('paste')) return false;
+  const text = q.get('text');
+  history.replaceState(null, '', location.pathname + '#/');
+  if (text) {
+    const id = await saveDoc({ title: q.get('title') || splitTitle(text).title, text, source: q.get('url') || '' });
+    if (id) history.replaceState(null, '', `${location.pathname}#/read/${id}`);
+  } else {
+    history.replaceState(null, '', `${location.pathname}#/add?focus=paste`);
+  }
+  return true;
+}
+
+// ---------- Offline support and updates ----------
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  navigator.serviceWorker.register('./sw.js').then((reg) => {
+    reg.addEventListener('updatefound', () => {
+      const sw = reg.installing;
+      sw?.addEventListener('statechange', () => {
+        if (sw.state === 'installed' && navigator.serviceWorker.controller) {
+          toast('A new version is ready.', { action: 'Update', onAction: () => sw.postMessage('skipWaiting'), ms: 0 });
+        }
+      });
+    });
+  }).catch((e) => console.warn('Service worker failed', e));
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloaded) return;
+    reloaded = true;
+    location.reload();
+  });
+}
+
+(async function start() {
+  applyTheme(await getSettings());
+  window.addEventListener('hashchange', route);
+  registerServiceWorker();
+  await handleIncoming();
+  route();
+})();
