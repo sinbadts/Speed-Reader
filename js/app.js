@@ -7,9 +7,9 @@ import { renderStats } from './stats.js';
 import { buildQuiz } from './quiz.js';
 import { exportBackup, importBackup } from './backup.js';
 import { h, toast, modal, getSettings, saveSettings, applyTheme } from './ui.js';
-import { SHORTCUT_SCRIPT } from './shortcut-script.js';
+import { SHORTCUT_SCRIPT, oneTapScript } from './shortcut-script.js';
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.0.3';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -19,6 +19,7 @@ function navigate(hash) {
 }
 
 async function route() {
+  if (location.hash.startsWith('#import=')) { await importFromHash(); return; }
   if (cleanup) { const c = cleanup; cleanup = null; await c(); }
   view.replaceChildren();
   window.scrollTo(0, 0);
@@ -45,12 +46,13 @@ async function route() {
 }
 
 // ---------- saving new items ----------
-async function saveDoc({ title, text, source = '', chapters = null }) {
+async function saveDoc({ title, text, source = '', chapters = null }, { reuseExisting = false } = {}) {
   const clean = cleanText(text);
   const wordCount = countWords(clean);
   if (wordCount < 1) throw new Error('There is no text to save.');
   if (source) {
     const existing = (await db.listDocs()).find((d) => d.source === source);
+    if (existing && reuseExisting) return existing.id;
     if (existing) {
       const choice = await modal({
         title: 'Already in your library',
@@ -412,20 +414,49 @@ function renderHelp() {
       h('li', {}, 'Open Speed Reader from the new icon. It now works offline, even in airplane mode.')),
     h('p', { class: 'muted small' }, 'Note: the home-screen app keeps its own library, separate from this app opened in Safari. Use the home-screen icon for reading.')));
 
+  const appUrl = location.origin + location.pathname;
+  const oneTap = oneTapScript(appUrl);
+  const copyOneTap = h('button', { class: 'btn primary', onclick: async () => {
+    try { await navigator.clipboard.writeText(oneTap); toast('One-tap script copied.'); }
+    catch (_) { toast('Could not copy. Select the script text below and copy it.'); }
+  } }, 'Copy the one-tap script');
+  page.append(h('section', { class: 'card' }, h('h2', {}, 'One tap from Safari (recommended)'),
+    h('p', { class: 'small' }, 'Share an article from Safari and Speed Reader opens in a Safari tab with the article loaded and ready to read. Works for sites you are logged in to, like the NYT.'),
+    h('p', { class: 'small' }, h('strong', {}, 'If you already made the "Send to Speed Reader" shortcut, change it like this:')),
+    h('ol', {},
+      h('li', {}, 'Tap "Copy the one-tap script" below, then open the Shortcuts app.'),
+      h('li', {}, 'Touch and hold "Send to Speed Reader" and tap Edit.'),
+      h('li', {}, 'Tap inside the JavaScript box, select all the old script, and paste.'),
+      h('li', {}, 'Remove "Copy to Clipboard" (and "Show Notification" if you added it): tap the ⓧ on the action, or swipe it to the left.'),
+      h('li', {}, 'Tap Search Actions at the bottom, type "Open URLs", and tap it so it goes below the JavaScript action. It should read "Open JavaScript Result".'),
+      h('li', {}, 'Tap Done.')),
+    h('p', { class: 'small' }, h('strong', {}, 'Making it from scratch? '), 'Follow the steps in the next box, but paste the one-tap script and use "Open URLs" instead of "Copy to Clipboard".'),
+    h('p', { class: 'small' }, h('strong', {}, 'Good to know: '), 'Safari keeps its own Speed Reader library, separate from the home-screen icon. Read your shared articles in Safari. Safari can clear a website\'s saved data if you don\'t open it for about a week, so use Settings → Save backup now and then.'),
+    copyOneTap,
+    h('pre', { class: 'script' }, oneTap)));
+
   const copyBtn = h('button', { class: 'btn primary', onclick: async () => {
     try { await navigator.clipboard.writeText(SHORTCUT_SCRIPT); toast('Script copied.'); }
     catch (_) { toast('Could not copy. Select the script text below and copy it.'); }
   } }, 'Copy the script');
-  page.append(h('section', { class: 'card' }, h('h2', {}, 'Send articles from Safari (one-time setup)'),
+  page.append(h('section', { class: 'card' }, h('h2', {}, 'Copy-and-paste version (for the home-screen app)'),
     h('p', { class: 'small' }, 'This works for sites you are logged in to, like the New York Times, because it reads the page you already have open.'),
+    h('p', { class: 'small' }, h('strong', {}, 'A. Allow scripts (once)')),
     h('ol', {},
-      h('li', {}, 'Tap "Copy the script" below.'),
-      h('li', {}, 'Open the Shortcuts app and tap + to make a new shortcut. Name it "Send to Speed Reader".'),
-      h('li', {}, 'Tap the ⓘ (or the shortcut name at the top) and turn on "Show in Share Sheet". Set it to receive Safari web pages.'),
-      h('li', {}, 'Add the action "Run JavaScript on Web Page". Delete the sample code in it and paste the script.'),
-      h('li', {}, 'Add the action "Copy to Clipboard" (it uses the JavaScript result).'),
-      h('li', {}, 'Optional: add "Show Notification" with the text "Copied. Open Speed Reader and tap Paste."'),
-      h('li', {}, 'In the iPhone Settings app: Apps → Shortcuts → Advanced → turn on "Allow Running Scripts".')),
+      h('li', {}, 'Open the Settings app. Pull down on the main screen to show the search box.'),
+      h('li', {}, 'Search for "Allow Running Scripts", tap it, and turn it on (it is under Shortcuts → Advanced).')),
+    h('p', { class: 'small' }, h('strong', {}, 'B. Build the shortcut')),
+    h('ol', {},
+      h('li', {}, 'Tap "Copy the script" below, then open the Shortcuts app.'),
+      h('li', {}, 'Tap + (top right) to start a new shortcut.'),
+      h('li', {}, 'Tap the search box at the bottom (Search Actions), type "javascript", and tap "Run JavaScript on Webpage".'),
+      h('li', {}, 'Tap inside the grey code box, select all the sample code, delete it, and paste.'),
+      h('li', {}, 'Search again for "Copy to Clipboard" and tap it so it goes below the JavaScript action.'),
+      h('li', {}, 'Tap the ⓘ / Details button (at the bottom, or in the menu under the shortcut name at the top). Turn on "Show in Share Sheet" and tap Done.'),
+      h('li', {}, 'A new box appears at the top: "Receive … input from Share Sheet". Tap the blue words after "Receive", untick everything except "Safari web pages", and tap Done.'),
+      h('li', {}, 'Check that the JavaScript action says "Run JavaScript on Shortcut Input". If not, tap that word and choose "Shortcut Input".'),
+      h('li', {}, 'Tap the name at the top, rename it "Send to Speed Reader", and tap Done.')),
+    h('p', { class: 'muted small' }, 'Apple sometimes moves these buttons between iOS versions. These steps were checked against Apple\'s iOS 26 guide.'),
     h('p', { class: 'small' }, h('strong', {}, 'To use it: '), 'on an article in Safari, tap Share → Send to Speed Reader (allow it the first time). Then open Speed Reader and tap "Paste from clipboard", then tap Paste.'),
     copyBtn,
     h('pre', { class: 'script' }, SHORTCUT_SCRIPT),
@@ -440,7 +471,24 @@ function renderHelp() {
   view.append(page);
 }
 
-// ---------- Shortcut / link entry: ?text=...&title=...&url=... ----------
+// ---------- One-tap Shortcut entry: #import=<title \n url \n\n text> ----------
+// The article travels after the # so it never leaves the phone (browsers don't send
+// that part of a web address to the server).
+async function importFromHash() {
+  let raw = '';
+  try { raw = decodeURIComponent(location.hash.slice('#import='.length)); } catch (_) { raw = ''; }
+  history.replaceState(null, '', location.pathname + '#/');
+  if (!raw.trim()) { toast('Nothing came through from Safari. Try sharing again.'); route(); return; }
+  try {
+    const id = await saveDoc(parsePasted(raw), { reuseExisting: true });
+    if (id) history.replaceState(null, '', `${location.pathname}#/read/${id}`);
+  } catch (e) {
+    toast('Could not open that article: ' + e.message, { ms: 6000 });
+  }
+  route();
+}
+
+// ---------- Link entry: ?text=...&title=...&url=... ----------
 async function handleIncoming() {
   const q = new URLSearchParams(location.search);
   if (!q.has('text') && !q.has('paste')) return false;

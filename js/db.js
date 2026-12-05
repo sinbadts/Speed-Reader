@@ -23,8 +23,15 @@ function open() {
       if (!db.objectStoreNames.contains('quizzes')) db.createObjectStore('quizzes', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv', { keyPath: 'key' });
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      // iPhone can drop the database connection while the app is in the background.
+      // Forget it so the next call opens a fresh one.
+      db.onclose = () => { dbPromise = null; };
+      db.onversionchange = () => { db.close(); dbPromise = null; };
+      resolve(db);
+    };
+    req.onerror = () => { dbPromise = null; reject(req.error); };
   });
   return dbPromise;
 }
@@ -36,17 +43,35 @@ function wrap(req) {
   });
 }
 
-async function store(name, mode = 'readonly') {
-  const db = await open();
-  return db.transaction(name, mode).objectStore(name);
+// Run one request; if the connection was lost (a known iPhone Safari problem after
+// the app sits in the background), reopen the database and try once more.
+async function run(name, mode, fn) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const db = await open();
+      const tx = db.transaction(name, mode);
+      const result = await wrap(fn(tx.objectStore(name)));
+      if (mode === 'readwrite') {
+        await new Promise((resolve, reject) => {
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+          tx.onabort = () => reject(tx.error || new Error('Save was cancelled'));
+        });
+      }
+      return result;
+    } catch (e) {
+      dbPromise = null;
+      if (attempt >= 1) throw e;
+    }
+  }
 }
 
 export const db = {
-  async get(name, key) { return wrap((await store(name)).get(key)); },
-  async all(name) { return wrap((await store(name)).getAll()); },
-  async put(name, value) { return wrap((await store(name, 'readwrite')).put(value)); },
-  async del(name, key) { return wrap((await store(name, 'readwrite')).delete(key)); },
-  async clear(name) { return wrap((await store(name, 'readwrite')).clear()); },
+  get: (name, key) => run(name, 'readonly', (s) => s.get(key)),
+  all: (name) => run(name, 'readonly', (s) => s.getAll()),
+  put: (name, value) => run(name, 'readwrite', (s) => s.put(value)),
+  del: (name, key) => run(name, 'readwrite', (s) => s.delete(key)),
+  clear: (name) => run(name, 'readwrite', (s) => s.clear()),
   async getKV(key, fallback) {
     const row = await db.get('kv', key);
     return row ? row.value : fallback;

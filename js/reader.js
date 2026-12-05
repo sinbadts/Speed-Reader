@@ -138,16 +138,44 @@ export async function renderReader(root, docId, mode, navigate) {
     }
   }
 
+  // ----- stable RSVP text size -----
+  // Pick one size per reading session that fits nearly every word group, so the text
+  // doesn't change size from word to word. Only a rare extra-long group is shrunk.
+  const measureCtx = document.createElement('canvas').getContext('2d');
+  let rsvpSize = settings.fontSize;
+  function fontAt(px) { return `${px}px ${getComputedStyle(wordBox).fontFamily}`; }
+  function halfWidthNeeded(parts) {
+    const f = measureCtx.measureText(parts.focal).width / 2;
+    return Math.max(measureCtx.measureText(parts.left).width, measureCtx.measureText(parts.right).width) + f;
+  }
+  function fitRsvpSize() {
+    const half = wordBox.clientWidth / 2 - 4;
+    rsvpSize = settings.fontSize;
+    if (half <= 0) return;
+    measureCtx.font = fontAt(settings.fontSize);
+    const need = [];
+    const step = Math.max(1, Math.floor(words.length / 3000));
+    for (let i = 0; i < words.length; i += step) {
+      const g = pacer ? pacer.groupAt(i) : { words: [words[i]] };
+      need.push(halfWidthNeeded(splitForDisplay(g.words)));
+    }
+    need.sort((a, b) => a - b);
+    const p98 = need[Math.floor(need.length * 0.98)] || 0;
+    if (p98 > half) rsvpSize = Math.max(18, Math.floor(settings.fontSize * (half / p98)));
+    wordBox.style.fontSize = rsvpSize + 'px';
+  }
+
   function showRsvp(g) {
     const parts = splitForDisplay(g.words);
     left.textContent = parts.left;
     focal.textContent = parts.focal;
     right.textContent = parts.right;
-    // Shrink long groups so they fit on screen.
-    wordBox.style.fontSize = settings.fontSize + 'px';
-    const half = wordBox.clientWidth / 2;
-    const widest = Math.max(left.scrollWidth, right.scrollWidth) + focal.scrollWidth / 2;
-    if (widest > half && half > 0) wordBox.style.fontSize = Math.max(16, Math.floor(settings.fontSize * (half / widest) * 0.95)) + 'px';
+    let size = rsvpSize;
+    const half = wordBox.clientWidth / 2 - 4;
+    measureCtx.font = fontAt(size);
+    const need = halfWidthNeeded(parts);
+    if (half > 0 && need > half) size = Math.max(14, Math.floor(size * (half / need)));
+    wordBox.style.fontSize = size + 'px';
   }
 
   function updateContext() {
@@ -215,6 +243,7 @@ export async function renderReader(root, docId, mode, navigate) {
       },
       onEnd: finished,
     });
+    if (mode === 'rsvp') fitRsvpSize();
     pacer.show();
     updateProgress();
     updateContext();
@@ -240,6 +269,7 @@ export async function renderReader(root, docId, mode, navigate) {
   chunkSel.addEventListener('change', async () => {
     const n = Number(chunkSel.value);
     await saveSettings(mode === 'rsvp' ? { chunk: n } : { guideChunk: n });
+    if (mode === 'rsvp') fitRsvpSize();
     pacer.seek(pacer.index);
   });
   progress.addEventListener('input', () => { pacer.seek(Number(progress.value)); updateContext(); });
@@ -281,6 +311,9 @@ export async function renderReader(root, docId, mode, navigate) {
   }
   document.addEventListener('keydown', onKey);
 
+  const onResize = () => { if (mode === 'rsvp') { fitRsvpSize(); pacer.show(); } };
+  window.addEventListener('resize', onResize);
+
   function onHidden() { if (document.hidden) { pacer.pause(); persist(); } }
   document.addEventListener('visibilitychange', onHidden);
   const autosave = setInterval(() => { if (pacer.playing) persist(); }, 15000);
@@ -314,6 +347,7 @@ export async function renderReader(root, docId, mode, navigate) {
     clearInterval(autosave);
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('visibilitychange', onHidden);
+    window.removeEventListener('resize', onResize);
     document.body.classList.remove('reading');
     pacer.destroy();
     await persist();

@@ -36,17 +36,16 @@ Do this after the first pull request has been merged into `main`.
 
 ### 3. Set up "Send to Speed Reader" for Safari articles
 
-In the app, tap **Help**. It has the steps and a **Copy the script** button. Short version:
+In the app, tap **Help**. The **One tap from Safari** box has the steps and a **Copy the one-tap script** button. Short version:
 
-1. Shortcuts app → **+** → name it **Send to Speed Reader**.
-2. Turn on **Show in Share Sheet** and let it receive **Safari web pages**.
-3. Add **Run JavaScript on Web Page** and replace the sample code with the copied script.
-4. Add **Copy to Clipboard**. Optionally add **Show Notification**: "Copied. Open Speed Reader and tap Paste."
-5. iPhone **Settings → Apps → Shortcuts → Advanced → Allow Running Scripts** → on.
+1. iPhone **Settings** → search **Allow Running Scripts** → turn it on.
+2. Shortcuts app → **+** → search actions for **Run JavaScript on Webpage** → paste the one-tap script in place of the sample code.
+3. Add **Open URLs** below it (it should read "Open JavaScript Result").
+4. Tap **ⓘ / Details** → turn on **Show in Share Sheet** → in the new "Receive" box at the top, keep only **Safari web pages**. Rename the shortcut **Send to Speed Reader**.
 
-To use it: in Safari, **Share → Send to Speed Reader**, then open Speed Reader and tap **Paste from clipboard**.
+To use it: in Safari, **Share → Send to Speed Reader**. A Safari tab opens with the article ready to read. The article text stays on the phone: it travels after the `#` in the address, which browsers never send to a server.
 
-Menu names can differ slightly between iOS versions.
+Safari keeps its own library, separate from the home-screen icon, and may clear it if the site goes unused for about a week, so keep backups. The Help page also has a copy-and-paste version that works with the home-screen app.
 
 ### 4. Back up now and then
 

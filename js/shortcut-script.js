@@ -1,6 +1,6 @@
 // The JavaScript that the iOS Shortcut runs on a Safari page to pull out the article text.
 // Kept here so the Help screen can show it and copy it with one tap.
-export const SHORTCUT_SCRIPT = `var sels = ['[itemprop="articleBody"]', 'section[name="articleBody"]', 'article', 'main', '[role="main"]'];
+const EXTRACT = `var sels = ['[itemprop="articleBody"]', 'section[name="articleBody"]', 'article', 'main', '[role="main"]'];
 var best = null, bestLen = 0;
 sels.forEach(function (s) {
   document.querySelectorAll(s).forEach(function (el) {
@@ -20,4 +20,13 @@ root.querySelectorAll('h1,h2,h3,h4,p,li,blockquote,pre').forEach(function (el) {
 var text = out.length > 2 ? out.join('\\n\\n') : root.innerText;
 var meta = document.querySelector('meta[property="og:title"]');
 var title = (meta && meta.content) || document.title || 'Untitled';
-completion(title.trim() + '\\n' + location.href + '\\n\\n' + text);`;
+var payload = title.trim() + '\\n' + location.href + '\\n\\n' + text;`;
+
+// Clipboard version: the Shortcut copies the text, then you tap Paste in the app.
+export const SHORTCUT_SCRIPT = EXTRACT + '\ncompletion(payload);';
+
+// One-tap version: returns a web address that opens Speed Reader with the article
+// already loaded. The article goes after the #, which is never sent to a server.
+export function oneTapScript(appUrl) {
+  return EXTRACT + `\ncompletion('${appUrl}#import=' + encodeURIComponent(payload));`;
+}

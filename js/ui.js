@@ -61,16 +61,37 @@ export const DEFAULT_SETTINGS = {
   quizAfterFinish: true,
 };
 
-let settingsCache = null;
-export async function getSettings() {
-  if (!settingsCache) settingsCache = { ...DEFAULT_SETTINGS, ...(await db.getKV('settings', {})) };
-  return settingsCache;
+// Settings are saved twice: in localStorage (instant, survives the app being closed
+// right after a change) and in the database (included in backups).
+const LS_KEY = 'speed-reader-settings';
+function readLocal() {
+  try { return JSON.parse(localStorage.getItem(LS_KEY) || '{}') || {}; } catch (_) { return {}; }
+}
+let settingsPromise = null;
+export function getSettings() {
+  if (!settingsPromise) {
+    settingsPromise = (async () => {
+      let stored = {};
+      try { stored = (await db.getKV('settings', {})) || {}; } catch (e) { console.warn('Settings read failed', e); }
+      const local = readLocal();
+      // Whichever copy was saved last wins.
+      const newest = (local.savedAt || 0) >= (stored.savedAt || 0) ? { ...stored, ...local } : { ...local, ...stored };
+      return { ...DEFAULT_SETTINGS, ...newest };
+    })();
+  }
+  return settingsPromise;
 }
 export async function saveSettings(patch) {
   const s = await getSettings();
-  Object.assign(s, patch);
-  await db.setKV('settings', { ...s });
+  Object.assign(s, patch, { savedAt: Date.now() });
+  try { localStorage.setItem(LS_KEY, JSON.stringify(s)); } catch (_) { /* storage full or blocked */ }
   applyTheme(s);
+  try {
+    await db.setKV('settings', { ...s });
+  } catch (e) {
+    console.warn('Settings save failed', e);
+    toast('Could not save that setting. Close and reopen the app, then try again.');
+  }
   return s;
 }
 export function applyTheme(s) {
