@@ -98,6 +98,67 @@ function resolvePath(base, href) {
   return out.join('/');
 }
 
+const MARK = 'QXTOCMARKQX';
+
+// Pull the table-of-contents markers out of the text, noting each one's word position.
+function takeMarks(marked) {
+  const re = new RegExp(`(\\s*)${MARK}(\\d+)${MARK}(\\s*)`, 'g');
+  let out = '';
+  let last = 0;
+  const marks = [];
+  let m;
+  while ((m = re.exec(marked))) {
+    out += marked.slice(last, m.index);
+    const gap = m[1].length >= m[3].length ? m[1] : m[3];
+    const glue = out.length && m.index + m[0].length < marked.length ? (gap.includes('\n') ? '\n\n' : ' ') : '';
+    out += glue;
+    marks.push([Number(m[2]), countWords(out)]);
+    last = m.index + m[0].length;
+  }
+  out += marked.slice(last);
+  return { text: cleanText(out), marks };
+}
+
+// Read the EPUB's table of contents (EPUB 3 nav, or EPUB 2 toc.ncx) as a flat list.
+async function readToc(zip, opf, opfDir, manifest) {
+  try {
+    const items = [...manifest.values()];
+    const navItem = [...opf.getElementsByTagNameNS('*', 'item')].find((i) => /\bnav\b/.test(i.getAttribute('properties') || ''));
+    const entries = [];
+    const add = (base, href, title) => {
+      if (!href || !title) return;
+      const [file, anchor] = href.split('#');
+      entries.push({ file: resolvePath(base, file), anchor: anchor ? decodeURIComponent(anchor) : '', title: title.replace(/\s+/g, ' ').trim() });
+    };
+    if (navItem) {
+      const navPath = resolvePath(opfDir, navItem.getAttribute('href'));
+      const navDir = navPath.includes('/') ? navPath.slice(0, navPath.lastIndexOf('/')) : '';
+      const nav = parseXml(await zip.text(navPath), 'application/xhtml+xml');
+      const tocNav = nav && ([...nav.getElementsByTagName('nav')].find((el) => /toc/.test(el.getAttribute('epub:type') || el.getAttributeNS('http://www.idpf.org/2007/ops', 'type') || '')) || nav.getElementsByTagName('nav')[0]);
+      if (tocNav) for (const a of tocNav.getElementsByTagName('a')) add(navDir, a.getAttribute('href'), a.textContent);
+    }
+    if (!entries.length) {
+      const ncxItem = items.find((i) => /ncx/.test(i.type || '') || /\.ncx$/i.test(i.href || ''));
+      if (ncxItem) {
+        const ncxPath = resolvePath(opfDir, ncxItem.href);
+        const ncxDir = ncxPath.includes('/') ? ncxPath.slice(0, ncxPath.lastIndexOf('/')) : '';
+        const ncx = parseXml(await zip.text(ncxPath));
+        if (ncx) {
+          for (const np of ncx.getElementsByTagNameNS('*', 'navPoint')) {
+            const label = np.getElementsByTagNameNS('*', 'text')[0]?.textContent;
+            const src = np.getElementsByTagNameNS('*', 'content')[0]?.getAttribute('src');
+            add(ncxDir, src, label);
+          }
+        }
+      }
+    }
+    return entries;
+  } catch (e) {
+    console.warn('Table of contents not readable', e);
+    return [];
+  }
+}
+
 export async function importEpub(file) {
   const zip = await readZip(await file.arrayBuffer());
   const container = parseXml(await zip.text('META-INF/container.xml'));
@@ -121,6 +182,14 @@ export async function importEpub(file) {
     if (algos.length && !fontOnly) throw new Error('This EPUB is copy-protected (DRM), so it cannot be opened.');
   }
 
+  const toc = await readToc(zip, opf, opfDir, manifest);
+  const tocByFile = new Map();
+  toc.forEach((t, k) => {
+    if (!tocByFile.has(t.file)) tocByFile.set(t.file, []);
+    tocByFile.get(t.file).push({ ...t, k });
+  });
+  const tocIndex = new Array(toc.length).fill(-1);
+
   const paragraphs = [];
   const chapters = [];
   let wordCount = 0;
@@ -132,7 +201,17 @@ export async function importEpub(file) {
     if (!raw) continue;
     const doc = parseXml(raw, 'application/xhtml+xml') || new DOMParser().parseFromString(raw, 'text/html');
     const body = doc.body || doc.getElementsByTagName('body')[0] || doc.documentElement;
-    const text = cleanText(nodeToText(body));
+    const filePath = resolvePath(opfDir, item.href);
+    // Mark where each table-of-contents entry points, so we can find its word position.
+    for (const t of tocByFile.get(filePath) || []) {
+      const el = t.anchor ? (doc.getElementById(t.anchor) || doc.querySelector(`[name="${CSS.escape(t.anchor)}"]`)) : null;
+      const mark = doc.createTextNode(` ${MARK}${t.k}${MARK} `);
+      if (el && el.parentNode) el.parentNode.insertBefore(mark, el);
+      else body.insertBefore(mark, body.firstChild);
+    }
+    const marked = cleanText(nodeToText(body));
+    const { text, marks } = takeMarks(marked);
+    for (const [k, at] of marks) tocIndex[k] = wordCount + at;
     const words = countWords(text);
     if (!words) continue;
     n++;
@@ -142,7 +221,14 @@ export async function importEpub(file) {
     wordCount += words;
   }
   if (!wordCount) throw new Error('No readable text found in this EPUB.');
-  return { title: author ? `${title} — ${author}` : title, text: paragraphs.join('\n\n'), chapters, source: file.name };
+  // Prefer the book's own table of contents; fall back to one entry per file.
+  const fromToc = toc
+    .map((t, k) => ({ title: t.title.slice(0, 80), wordIndex: tocIndex[k], k }))
+    .filter((c) => c.wordIndex >= 0 && c.wordIndex < wordCount)
+    .sort((a, b) => a.wordIndex - b.wordIndex || a.k - b.k)
+    .filter((c, i, arr) => i === 0 || c.wordIndex !== arr[i - 1].wordIndex) // same spot: keep the first
+    .map(({ title: t, wordIndex }) => ({ title: t, wordIndex }));
+  return { title: author ? `${title} — ${author}` : title, text: paragraphs.join('\n\n'), chapters: fromToc.length > 1 ? fromToc : chapters, source: file.name };
 }
 
 // ---------- PDF ----------

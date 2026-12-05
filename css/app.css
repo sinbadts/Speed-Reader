@@ -133,7 +133,7 @@ body.reading { padding-bottom: 0; }
 .progress { width: 100%; accent-color: var(--accent); }
 .progress-label { font-size: 13px; color: var(--muted); text-align: center; margin: 2px 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .controls { justify-content: center; gap: 14px; }
-.speed { justify-content: center; gap: 10px; margin-top: 8px; }
+.speed { justify-content: center; gap: 6px 8px; flex-wrap: wrap; margin-top: 8px; }
 .speed select { background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; min-height: 36px; }
 .ctl {
   width: 54px; height: 54px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface);
@@ -141,7 +141,7 @@ body.reading { padding-bottom: 0; }
 }
 .ctl.play { width: 68px; height: 68px; background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-size: 24px; }
 .ctl.small { width: 40px; height: 40px; font-size: 22px; }
-.wpm-value { min-width: 82px; text-align: center; font-weight: 650; font-variant-numeric: tabular-nums; }
+.wpm-value { white-space: nowrap; min-width: 70px; text-align: center; font-weight: 650; font-variant-numeric: tabular-nums; }
 
 /* ---------- Modal & toast ---------- */
 .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: flex; align-items: flex-end; justify-content: center; z-index: 50; padding: 12px; }
@@ -149,7 +149,8 @@ body.reading { padding-bottom: 0; }
   max-height: 85vh; overflow-y: auto; margin-bottom: env(safe-area-inset-bottom); }
 .modal h2 { margin-top: 0; word-break: break-word; }
 .modal-buttons { display: grid; gap: 8px; margin-top: 12px; }
-.chapter-list { display: grid; gap: 4px; }
+.chapter-list { display: grid; gap: 4px; max-height: 55vh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.chapter.current { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
 .chapter { text-align: left; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px; font: inherit; cursor: pointer; }
 .toast {
   position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(80px + env(safe-area-inset-bottom)); z-index: 60;
@@ -216,3 +217,4 @@ details .btn { margin: 4px 6px 4px 0; }
 .chapter-nav .progress-label { flex: 1; min-width: 0; margin: 2px 0; }
 .ctl.tiny { width: 34px; height: 34px; font-size: 14px; flex: none; }
 .reader-top .chip[hidden] { display: none; }
+.speed-group { display: flex; align-items: center; gap: 6px; }
