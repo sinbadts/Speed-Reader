@@ -48,26 +48,44 @@ export async function renderReader(root, docId, mode, navigate) {
   const chunkSel = h('select', { 'aria-label': 'Words at a time' },
     [1, 2, 3, 4, 5].map((n) => h('option', { value: n }, `${n} word${n > 1 ? 's' : ''}`)));
   const modeBtn = h('button', { class: 'chip' });
+  const hasChapters = !!(doc.chapters && doc.chapters.length > 1);
+  const GUIDE_WIDTHS = [100, 85, 70, 55];
+  // Three remembered speeds. Each item keeps its own choice; books start on "Book", articles on "Easy".
+  const PACES = [['easy', 'Easy'], ['book', 'Book'], ['dense', 'Dense']];
+  const paces = settings.paces || { easy: settings.wpm + 50, book: settings.wpm, dense: Math.max(100, settings.wpm - 75) };
+  let pace = doc.pace || (hasChapters || words.length > 15000 ? 'book' : 'easy');
+  settings.wpm = paces[pace];
+  const paceSel = h('select', { 'aria-label': 'Speed preset' }, PACES.map(([v, l]) => h('option', { value: v }, l)));
+  paceSel.value = pace;
+  const widthBtn = h('button', { class: 'chip', 'aria-label': 'Column width', onclick: () => cycleWidth() }, '↔');
   const stage = h('div', { class: 'stage' });
 
   const top = h('header', { class: 'reader-top' },
     h('a', { href: '#/', class: 'back', 'aria-label': 'Back to library' }, '‹'),
     h('div', { class: 'reader-title' }, doc.title),
+    widthBtn,
     modeBtn,
-    doc.chapters && doc.chapters.length > 1 ? h('button', { class: 'chip', onclick: showChapters }, '☰') : null);
+    hasChapters ? h('button', { class: 'chip', onclick: showChapters, 'aria-label': 'Chapters' }, '☰') : null);
 
   const controls = h('footer', { class: 'reader-bottom' },
-    progress, progressLabel,
+    progress,
+    hasChapters
+      ? h('div', { class: 'chapter-nav' },
+        h('button', { class: 'ctl tiny', onclick: () => chapterStep(-1), 'aria-label': 'Previous chapter' }, '⏮'),
+        progressLabel,
+        h('button', { class: 'ctl tiny', onclick: () => chapterStep(1), 'aria-label': 'Next chapter' }, '⏭'))
+      : progressLabel,
     h('div', { class: 'row controls' },
       h('button', { class: 'ctl', onclick: () => backSentence(), 'aria-label': 'Back to start of sentence' }, '⟲'),
       h('button', { class: 'ctl', onclick: () => jump(-settings.skipWords), 'aria-label': 'Back' }, '«'),
       playBtn,
       h('button', { class: 'ctl', onclick: () => jump(settings.skipWords), 'aria-label': 'Forward' }, '»')),
     h('div', { class: 'row speed' },
-      h('button', { class: 'ctl small', onclick: () => changeWpm(-25), 'aria-label': 'Slower' }, '−'),
-      wpmLabel,
-      h('button', { class: 'ctl small', onclick: () => changeWpm(25), 'aria-label': 'Faster' }, '+'),
-      chunkSel));
+      h('div', { class: 'speed-group' },
+        h('button', { class: 'ctl small', onclick: () => changeWpm(-25), 'aria-label': 'Slower' }, '−'),
+        wpmLabel,
+        h('button', { class: 'ctl small', onclick: () => changeWpm(25), 'aria-label': 'Faster' }, '+')),
+      h('div', { class: 'speed-group' }, paceSel, chunkSel)));
 
   const wrap = h('div', { class: `reader mode-${mode}` }, top, stage, controls);
   root.append(wrap);
@@ -211,12 +229,14 @@ export async function renderReader(root, docId, mode, navigate) {
       stage.append(h('div', { class: 'rsvp' }, h('div', { class: 'tick top' }), wordBox, h('div', { class: 'tick bottom' })), context, hint);
     } else {
       guideBox.style.fontSize = settings.guideFontSize + 'px';
+      guideBox.style.setProperty('--gw', (settings.guideWidth || 100) + '%');
       stage.append(guideBox);
       guideRange = [0, -1];
     }
     modeBtn.textContent = mode === 'rsvp' ? 'Guide' : 'RSVP';
     modeBtn.setAttribute('aria-label', mode === 'rsvp' ? 'Switch to guide mode' : 'Switch to RSVP mode');
     wrap.className = `reader mode-${mode}`;
+    widthBtn.hidden = mode !== 'guide';
     chunkSel.value = String(mode === 'rsvp' ? settings.chunk : settings.guideChunk);
     wpmLabel.textContent = `${settings.wpm} wpm`;
   }
@@ -262,10 +282,20 @@ export async function renderReader(root, docId, mode, navigate) {
   }
   async function changeWpm(d) {
     const wpm = Math.max(100, Math.min(1500, settings.wpm + d));
-    await saveSettings({ wpm });
+    paces[pace] = wpm;
+    await saveSettings({ wpm, paces: { ...paces } });
     wpmLabel.textContent = `${wpm} wpm`;
     updateProgress();
   }
+  paceSel.addEventListener('change', async () => {
+    pace = paceSel.value;
+    doc.pace = pace;
+    await saveSettings({ wpm: paces[pace], paces: { ...paces } });
+    wpmLabel.textContent = `${settings.wpm} wpm`;
+    updateProgress();
+    persist();
+    toast(`${PACES.find(([v]) => v === pace)[1]} speed: ${settings.wpm} wpm. Use − and + to change it.`, { ms: 2000 });
+  });
   chunkSel.addEventListener('change', async () => {
     const n = Number(chunkSel.value);
     await saveSettings(mode === 'rsvp' ? { chunk: n } : { guideChunk: n });
@@ -318,13 +348,42 @@ export async function renderReader(root, docId, mode, navigate) {
   document.addEventListener('visibilitychange', onHidden);
   const autosave = setInterval(() => { if (pacer.playing) persist(); }, 15000);
 
+  async function cycleWidth() {
+    const cur = GUIDE_WIDTHS.indexOf(settings.guideWidth || 100);
+    const next = GUIDE_WIDTHS[(cur + 1) % GUIDE_WIDTHS.length];
+    settings.guideWidth = next;
+    guideBox.style.setProperty('--gw', next + '%');
+    const first = highlighted[0];
+    if (first) first.scrollIntoView({ block: 'center' });
+    toast(next === 100 ? 'Column: full width' : `Column: ${next}% of the screen`, { ms: 1200 });
+    await saveSettings({ guideWidth: next });
+  }
+
+  function chapterStep(dir) {
+    const i = pacer.index;
+    const chs = doc.chapters;
+    let cur = 0;
+    for (let k = 0; k < chs.length; k++) if (chs[k].wordIndex <= i) cur = k;
+    // "Previous" goes to the start of this chapter first if we're more than a few words in.
+    let target = dir > 0 ? cur + 1 : (i - chs[cur].wordIndex > 20 ? cur : cur - 1);
+    if (target < 0) target = 0;
+    if (target >= chs.length) { toast('This is the last chapter.', { ms: 1500 }); return; }
+    pacer.seek(chs[target].wordIndex);
+    updateContext();
+    toast(chs[target].title, { ms: 1200 });
+  }
+
   async function showChapters() {
     const was = pacer.playing;
     pacer.pause();
-    const list = h('div', { class: 'chapter-list' }, doc.chapters.map((c) =>
-      h('button', { class: 'chapter', onclick: () => { pacer.seek(c.wordIndex); updateContext(); document.querySelector('.modal-backdrop')?.click(); } },
+    let cur = 0;
+    doc.chapters.forEach((c, k) => { if (c.wordIndex <= pacer.index) cur = k; });
+    const list = h('div', { class: 'chapter-list' }, doc.chapters.map((c, k) =>
+      h('button', { class: k === cur ? 'chapter current' : 'chapter', onclick: () => { pacer.seek(c.wordIndex); updateContext(); document.querySelector('.modal-backdrop')?.click(); } },
         c.title)));
-    await modal({ title: 'Jump to', body: list, buttons: [{ label: 'Close', value: null }] });
+    const shown = modal({ title: 'Jump to chapter', body: list, buttons: [{ label: 'Cancel', value: null }] });
+    list.children[cur]?.scrollIntoView({ block: 'center' });
+    await shown;
     if (was) pacer.play();
   }
 

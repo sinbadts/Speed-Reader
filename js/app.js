@@ -10,7 +10,7 @@ import { h, toast, modal, getSettings, saveSettings, applyTheme } from './ui.js'
 import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.3.0';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -343,7 +343,7 @@ async function renderBooks(params) {
 
   async function load(reset) {
     if (reset) { current = 1; list.replaceChildren(); }
-    note.textContent = 'Searching…';
+    note.textContent = q.value.trim() ? 'Searching… the catalog can take up to 30 seconds for a search.' : 'Loading…';
     more.hidden = true;
     try {
       const r = await searchBooks(q.value.trim(), current, topic);
