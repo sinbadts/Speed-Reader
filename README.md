@@ -5,6 +5,7 @@ A personal speed-reading app for iPhone (and later iPad). It runs as a home-scre
 **Stage 1 features**
 
 - **Add things to read:** paste text, one-tap "Paste from clipboard", load a web address (only for sites that allow it), open EPUB, PDF or text files, and a Safari Shortcut that sends any article you have open, including sites you log in to such as the NYT.
+- **Free books:** the Books tab browses Project Gutenberg's most popular English books, by subject (Mystery, Sci-fi, History and more) or by title and author search. Tap Add and the book downloads, loses Gutenberg's legal header and footer, and opens in the reader. It goes through your Safari inbox, so it needs that set up (step 3). Links to Standard Ebooks are there too.
 - **RSVP reading:** one or more words at a time in a fixed spot, with the focus letter in red. Adjustable speed (100–1500 wpm), 1–5 words at a time, smart pauses at punctuation, long words and new paragraphs, tap to pause, back to the start of the sentence, skip back and forward, and a chapter list for books.
 - **Guide mode:** the full text with a highlight that moves at your speed.
 - **Comprehension check:** after you finish an item (or any time from the ⋯ menu), it asks fill-in-the-blank questions made from what you just read, plus a 1–5 self-rating. It runs on the phone with no AI service or key. It tests recall of details, not deep understanding.
@@ -12,7 +13,7 @@ A personal speed-reading app for iPhone (and later iPad). It runs as a home-scre
 - **Backup:** save everything to one file in Files or iCloud Drive, and restore it later. Restoring only adds what is missing; it never deletes anything.
 - **Offline:** once installed, saved items open in airplane mode.
 
-Later stages (not built yet): browsing Project Gutenberg inside the app, notes, dictionary, Word files, iPad sync. Kindle and Apple Books purchases cannot be supported because they are copy-protected.
+Later stages (not built yet): notes, dictionary, Word files, iPad sync. Kindle and Apple Books purchases cannot be supported because they are copy-protected.
 
 ---
 
@@ -41,16 +42,18 @@ Shared articles go to a tiny private inbox on Cloudflare's free plan. The home-s
 In the app, open **Settings → Safari inbox**. It walks you through each step:
 
 1. Sign up free at dash.cloudflare.com.
-2. **Workers & Pages → Create application → Start with Hello World → Get started**. Name it `speed-reader-inbox`, then tap **Deploy**.
+2. **Build → Compute → Workers → Create → Start with Hello World → Get started**. Name it `speed-reader-inbox`, then tap **Deploy**.
 3. **Storage & Databases → Workers KV → Create instance** named `speed-reader-inbox`.
-4. On the worker: **Bindings → Add binding → KV namespace**, with variable name `INBOX`.
-5. In the app, tap **Copy inbox code**. In Cloudflare, tap **Edit code**, paste over everything, then tap **Deploy**.
+4. On the worker: **Bindings → Add binding → KV namespace**, with variable name `INBOX` (refresh the page if the namespace list is empty).
+5. In the app, tap **Copy inbox code**. In Cloudflare, tap **Edit code**, clear it, and paste with iPhone's own paste (three-finger pinch-out or the keyboard clipboard button; Cloudflare's Paste menu fails in Safari). Then tap **Deploy**. A computer is easier here.
 6. Paste the worker's `.workers.dev` address into the app and tap **Connect**.
 7. Tap **Copy Shortcut script** and paste it into the "Send to Speed Reader" shortcut. It is the only action, so remove any others.
 
 **Privacy:** the inbox code (`worker/inbox-worker.js`) has no passwords in it. The app makes a random private key. The first key that connects is the only one the inbox accepts after that. Articles wait at most a week, and the app deletes each one from the inbox once it has saved it.
 
 **Alternative:** Help → "read shared articles in a Safari tab" needs no Cloudflare account. The catch is that Safari keeps a separate library and separate settings.
+
+**Updating the inbox code later.** When a new version needs it (for example the Books tab in v1.2.0), open **Settings → Safari inbox → Update the inbox code**, tap **Copy inbox code**, and paste it over the old code in Cloudflare's **Edit code**, then **Deploy**. Your phone stays connected and the Shortcut stays the same.
 
 ### 4. Back up now and then
 
@@ -62,7 +65,7 @@ iPhone can clear a web app's saved data if it goes unused for a few weeks. The a
 
 - Plain HTML, CSS and JavaScript modules. No build step. `index.html` is the entry point.
 - Data lives in IndexedDB (`js/db.js`). The backup format is in `js/backup.js`.
-- `worker/inbox-worker.js` is the Cloudflare Worker for the Safari inbox (KV binding `INBOX`). It is not served as part of the app, except so the app can copy it.
+- `worker/inbox-worker.js` is the Cloudflare Worker for the Safari inbox (KV binding `INBOX`). It is not served as part of the app, except so the app can copy it. It also relays book search (gutendex.com) and downloads (gutenberg.org), because those sites don't allow browser apps to fetch them directly. Bump `VERSION` in the worker when you add routes; the app shows update steps when a route is missing.
 - `sw.js` caches the app for offline use. **When you change any file, bump `VERSION` in `sw.js`**, or phones keep the old copy. The app then shows "A new version is ready → Update".
 - PDF reading uses Mozilla's pdf.js 4.10.38 (Apache 2.0), stored in `vendor/pdfjs/`. EPUB reading uses the browser's built-in decompression (`js/zip.js`), so it needs iOS 16.4 or newer.
 - Local test: run `python3 -m http.server` in the folder's parent and open `http://localhost:8000/speed-reader/`.
