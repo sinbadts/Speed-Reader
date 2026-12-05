@@ -59,10 +59,22 @@ export async function renderReader(root, docId, mode, navigate) {
   paceSel.value = pace;
   const widthBtn = h('button', { class: 'chip', 'aria-label': 'Column width', onclick: () => cycleWidth() }, '↔');
   const stage = h('div', { class: 'stage' });
+  // Text size, adjustable while reading.
+  const sizeBtn = h('button', { class: 'chip', 'aria-label': 'Text size', onclick: () => { sizePanel.hidden = !sizePanel.hidden; if (!sizePanel.hidden) syncSize(); } }, 'Aa');
+  const sizeRange = h('input', { type: 'range', class: 'size-range', 'aria-label': 'Text size' });
+  const sizeValue = h('span', { class: 'size-value' });
+  const sizeNote = h('div', { class: 'muted small size-note' });
+  const sizePanel = h('div', { class: 'size-panel', hidden: true },
+    h('div', { class: 'size-row' },
+      h('span', { class: 'size-a small-a', 'aria-hidden': 'true' }, 'A'), sizeRange, h('span', { class: 'size-a big-a', 'aria-hidden': 'true' }, 'A'),
+      sizeValue,
+      h('button', { class: 'btn small', onclick: () => { sizePanel.hidden = true; } }, 'Done')),
+    sizeNote);
 
   const top = h('header', { class: 'reader-top' },
     h('a', { href: '#/', class: 'back', 'aria-label': 'Back to library' }, '‹'),
     h('div', { class: 'reader-title' }, doc.title),
+    sizeBtn,
     widthBtn,
     modeBtn,
     hasChapters ? h('button', { class: 'chip', onclick: showChapters, 'aria-label': 'Chapters' }, '☰') : null);
@@ -87,7 +99,7 @@ export async function renderReader(root, docId, mode, navigate) {
         h('button', { class: 'ctl small', onclick: () => changeWpm(25), 'aria-label': 'Faster' }, '+')),
       h('div', { class: 'speed-group' }, paceSel, chunkSel)));
 
-  const wrap = h('div', { class: `reader mode-${mode}` }, top, stage, controls);
+  const wrap = h('div', { class: `reader mode-${mode}` }, top, sizePanel, stage, controls);
   root.append(wrap);
   document.body.classList.add('reading');
 
@@ -138,22 +150,29 @@ export async function renderReader(root, docId, mode, navigate) {
   }
 
   function showGuide(g) {
-    if (g.start < guideRange[0] || g.next - 1 > guideRange[1]) renderGuideWindow(g.start);
+    const fresh = g.start < guideRange[0] || g.next - 1 > guideRange[1];
+    if (fresh) renderGuideWindow(g.start);
     for (const s of highlighted) s.classList.remove('hl');
     highlighted = [];
     for (let k = g.start; k < g.next; k++) {
       const s = guideBox.querySelector(`span[data-i="${k}"]`);
       if (s) { s.classList.add('hl'); highlighted.push(s); }
     }
+    recenterGuide(!fresh && pacer?.playing);
+  }
+
+  // Keep the highlighted line at one fixed height (a third of the way down); the text scrolls under it.
+  let lastLineTop = null;
+  function recenterGuide(smooth = false) {
     const first = highlighted[0];
-    if (first) {
-      const box = guideBox.getBoundingClientRect();
-      const r = first.getBoundingClientRect();
-      const rel = r.top - box.top;
-      if (rel < box.height * 0.15 || rel > box.height * 0.55) {
-        guideBox.scrollTo({ top: guideBox.scrollTop + rel - box.height * 0.3, behavior: pacer?.playing ? 'smooth' : 'auto' });
-      }
-    }
+    if (!first) return;
+    const box = guideBox.getBoundingClientRect();
+    const rel = first.getBoundingClientRect().top - box.top;
+    const target = box.height * 0.33;
+    const lineTop = guideBox.scrollTop + rel;
+    if (Math.abs(rel - target) < 2 || (smooth && lineTop === lastLineTop)) return;
+    lastLineTop = lineTop;
+    guideBox.scrollTo({ top: lineTop - target, behavior: smooth ? 'smooth' : 'auto' });
   }
 
   // ----- stable RSVP text size -----
@@ -237,6 +256,7 @@ export async function renderReader(root, docId, mode, navigate) {
     modeBtn.setAttribute('aria-label', mode === 'rsvp' ? 'Switch to guide mode' : 'Switch to RSVP mode');
     wrap.className = `reader mode-${mode}`;
     widthBtn.hidden = mode !== 'guide';
+    if (!sizePanel.hidden) syncSize();
     chunkSel.value = String(mode === 'rsvp' ? settings.chunk : settings.guideChunk);
     wpmLabel.textContent = `${settings.wpm} wpm`;
   }
@@ -315,6 +335,7 @@ export async function renderReader(root, docId, mode, navigate) {
     history.replaceState(null, '', `#/${mode === 'rsvp' ? 'read' : 'guide'}/${docId}`);
     buildStage();
     makePacer(i);
+    if (!sizePanel.hidden) syncSize();
     if (was) pacer.play();
   });
 
@@ -348,13 +369,48 @@ export async function renderReader(root, docId, mode, navigate) {
   document.addEventListener('visibilitychange', onHidden);
   const autosave = setInterval(() => { if (pacer.playing) persist(); }, 15000);
 
+  function syncSize() {
+    const rsvp = mode === 'rsvp';
+    sizeRange.min = rsvp ? 24 : 14;
+    sizeRange.max = rsvp ? 96 : 48;
+    sizeRange.step = rsvp ? 2 : 1;
+    sizeRange.value = rsvp ? settings.fontSize : settings.guideFontSize;
+    showSizeValue();
+  }
+  function showSizeValue() {
+    if (mode === 'rsvp') {
+      sizeValue.textContent = `${rsvpSize}`;
+      sizeNote.textContent = rsvpSize < settings.fontSize
+        ? `Capped at ${rsvpSize} so most words fit on this screen${(mode === 'rsvp' ? settings.chunk : settings.guideChunk) > 1 ? ' (fewer words at a time allows bigger text)' : ''}. Turning the phone sideways allows bigger text.`
+        : '';
+    } else {
+      sizeValue.textContent = `${settings.guideFontSize}`;
+      sizeNote.textContent = '';
+    }
+  }
+  let sizeSaveTimer;
+  sizeRange.addEventListener('input', () => {
+    const v = Number(sizeRange.value);
+    if (mode === 'rsvp') {
+      settings.fontSize = v;
+      fitRsvpSize();
+      pacer.show();
+    } else {
+      settings.guideFontSize = v;
+      guideBox.style.fontSize = v + 'px';
+      recenterGuide();
+    }
+    showSizeValue();
+    clearTimeout(sizeSaveTimer);
+    sizeSaveTimer = setTimeout(() => saveSettings(mode === 'rsvp' ? { fontSize: v } : { guideFontSize: v }), 400);
+  });
+
   async function cycleWidth() {
     const cur = GUIDE_WIDTHS.indexOf(settings.guideWidth || 100);
     const next = GUIDE_WIDTHS[(cur + 1) % GUIDE_WIDTHS.length];
     settings.guideWidth = next;
     guideBox.style.setProperty('--gw', next + '%');
-    const first = highlighted[0];
-    if (first) first.scrollIntoView({ block: 'center' });
+    recenterGuide();
     toast(next === 100 ? 'Column: full width' : `Column: ${next}% of the screen`, { ms: 1200 });
     await saveSettings({ guideWidth: next });
   }

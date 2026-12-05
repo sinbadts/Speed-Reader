@@ -10,7 +10,7 @@ import { h, toast, modal, getSettings, saveSettings, applyTheme, getPaces } from
 import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.3.1';
+export const APP_VERSION = '1.4.0';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -474,8 +474,9 @@ async function renderSettings() {
     check('Smart pauses (longer on punctuation, long words, new paragraphs)', 'smartPauses'),
     check('Offer a comprehension check when I finish', 'quizAfterFinish')));
   page.append(h('section', { class: 'card' }, h('h2', {}, 'Look'),
-    num('RSVP word size', 'fontSize', 24, 80, 2, ' px'),
-    num('Guide text size', 'guideFontSize', 14, 32, 1, ' px'),
+    num('RSVP word size', 'fontSize', 24, 96, 2, ' px'),
+    num('Guide text size', 'guideFontSize', 14, 48, 1, ' px'),
+    h('p', { class: 'muted small' }, 'You can also change text size while reading: tap Aa at the top of the reading screen.'),
     h('label', { class: 'setting' }, h('span', {}, 'Theme'), theme)));
 
   // Backup
