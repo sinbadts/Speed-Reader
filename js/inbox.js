@@ -27,14 +27,15 @@ export async function inboxConfig() {
 }
 
 async function call(url, token, path, opts = {}) {
+  const { timeout = 12000, ...rest } = opts;
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 12000);
+  const timer = setTimeout(() => ctrl.abort(), timeout);
   try {
     const res = await fetch(url + path, {
-      ...opts,
+      ...rest,
       cache: 'no-store',
       signal: ctrl.signal,
-      headers: { Authorization: 'Bearer ' + token, ...(opts.headers || {}) },
+      headers: { Authorization: 'Bearer ' + token, ...(rest.headers || {}) },
     });
     let body = {};
     try { body = await res.json(); } catch (_) { /* not JSON */ }
@@ -118,8 +119,9 @@ export async function searchBooks(q, page = 1, topic = '') {
   const qs = new URLSearchParams({ q, page: String(page) });
   if (topic) qs.set('topic', topic);
   try {
-    return await call(s.inboxUrl, s.inboxToken, '/books/search?' + qs);
+    return await call(s.inboxUrl, s.inboxToken, '/books/search?' + qs, { timeout: 60000 });
   } catch (e) {
+    if (e.name === 'AbortError') throw new Error('The book catalog took more than a minute to answer. It is sometimes slow; try again, or use fewer words (an author\'s last name works best)');
     if (/not found/.test(e.message)) {
       const err = new Error('Your inbox is running the older code. Paste the new inbox code into Cloudflare once (steps below).');
       err.code = 'OLD_WORKER';
