@@ -10,7 +10,7 @@ import { h, toast, modal, getSettings, saveSettings, applyTheme, getPaces } from
 import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.4.2';
+export const APP_VERSION = '1.5.0';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -468,7 +468,13 @@ async function renderSettings() {
     paceSlider('Easy speed (articles)', 'easy'),
     paceSlider('Book speed', 'book'),
     paceSlider('Dense speed', 'dense'),
-    num('Words at a time (RSVP)', 'chunk', 1, 5, 1),
+    (() => {
+      const sel = h('select', { class: 'input' }, h('option', { value: 0 }, 'Auto (steady width)'),
+        [1, 2, 3, 4, 5].map((n) => h('option', { value: n }, `${n} word${n > 1 ? 's' : ''}`)));
+      sel.value = String(s.chunk);
+      sel.addEventListener('change', () => saveSettings({ chunk: Number(sel.value) }));
+      return h('label', { class: 'setting' }, h('span', {}, 'Words at a time (RSVP)'), sel);
+    })(),
     num('Words highlighted (Guide)', 'guideChunk', 1, 8, 1),
     num('Skip buttons jump by', 'skipWords', 5, 50, 5, ' words'),
     check('Smart pauses (longer on punctuation, long words, new paragraphs)', 'smartPauses'),

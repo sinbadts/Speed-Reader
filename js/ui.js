@@ -51,7 +51,8 @@ export function modal({ title, body, buttons = [{ label: 'OK', value: true, prim
 
 export const DEFAULT_SETTINGS = {
   wpm: 300,
-  chunk: 1,
+  chunk: 1, // 0 = Auto width
+  autoWidth: 60, // Auto width: % of the screen each flash fills
   smartPauses: true,
   fontSize: 44, // RSVP word size in px
   guideFontSize: 20,
