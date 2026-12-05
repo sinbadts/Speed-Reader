@@ -149,6 +149,20 @@ export async function renderReader(root, docId, mode, navigate) {
     highlighted = [];
   }
 
+  // In guide mode a highlight never wraps onto the next line.
+  function sameLineCount(i, n) {
+    const first = guideBox.querySelector(`span[data-i="${i}"]`);
+    if (!first) return n;
+    const top = first.offsetTop;
+    let c = 1;
+    for (let k = i + 1; k < i + n; k++) {
+      const s = guideBox.querySelector(`span[data-i="${k}"]`);
+      if (!s || Math.abs(s.offsetTop - top) > 2) break;
+      c++;
+    }
+    return c;
+  }
+
   function showGuide(g) {
     const fresh = g.start < guideRange[0] || g.next - 1 > guideRange[1];
     if (fresh) renderGuideWindow(g.start);
@@ -175,30 +189,15 @@ export async function renderReader(root, docId, mode, navigate) {
     guideBox.scrollTo({ top: lineTop - target, behavior: smooth ? 'smooth' : 'auto' });
   }
 
-  // ----- stable RSVP text size -----
-  // Pick one size per reading session that fits nearly every word group, so the text
-  // doesn't change size from word to word. Only a rare extra-long group is shrunk.
+  // ----- RSVP text size -----
+  // Use the chosen size. A word group that would spill off one side is slid sideways
+  // (the red letter moves off centre for that group); only a group wider than the
+  // whole screen is shrunk.
   const measureCtx = document.createElement('canvas').getContext('2d');
   let rsvpSize = settings.fontSize;
   function fontAt(px) { return `${px}px ${getComputedStyle(wordBox).fontFamily}`; }
-  function halfWidthNeeded(parts) {
-    const f = measureCtx.measureText(parts.focal).width / 2;
-    return Math.max(measureCtx.measureText(parts.left).width, measureCtx.measureText(parts.right).width) + f;
-  }
   function fitRsvpSize() {
-    const half = wordBox.clientWidth / 2 - 4;
     rsvpSize = settings.fontSize;
-    if (half <= 0) return;
-    measureCtx.font = fontAt(settings.fontSize);
-    const need = [];
-    const step = Math.max(1, Math.floor(words.length / 3000));
-    for (let i = 0; i < words.length; i += step) {
-      const g = pacer ? pacer.groupAt(i) : { words: [words[i]] };
-      need.push(halfWidthNeeded(splitForDisplay(g.words)));
-    }
-    need.sort((a, b) => a - b);
-    const p98 = need[Math.floor(need.length * 0.98)] || 0;
-    if (p98 > half) rsvpSize = Math.max(18, Math.floor(settings.fontSize * (half / p98)));
     wordBox.style.fontSize = rsvpSize + 'px';
   }
 
@@ -208,11 +207,28 @@ export async function renderReader(root, docId, mode, navigate) {
     focal.textContent = parts.focal;
     right.textContent = parts.right;
     let size = rsvpSize;
-    const half = wordBox.clientWidth / 2 - 4;
-    measureCtx.font = fontAt(size);
-    const need = halfWidthNeeded(parts);
-    if (half > 0 && need > half) size = Math.max(14, Math.floor(size * (half / need)));
+    const avail = wordBox.clientWidth - 8;
+    let shift = 0;
+    if (avail > 0) {
+      measureCtx.font = fontAt(size);
+      let lw = measureCtx.measureText(parts.left).width;
+      let fw = measureCtx.measureText(parts.focal).width;
+      let rw = measureCtx.measureText(parts.right).width;
+      const total = lw + fw + rw;
+      if (total > avail) {
+        const k = avail / total;
+        size = Math.max(14, Math.floor(size * k));
+        lw *= k; fw *= k; rw *= k;
+      }
+      const half = avail / 2;
+      const leftNeed = lw + fw / 2;
+      const rightNeed = rw + fw / 2;
+      if (rightNeed > half) shift = -(rightNeed - half);
+      else if (leftNeed > half) shift = leftNeed - half;
+    }
     wordBox.style.fontSize = size + 'px';
+    const t = shift ? `translateX(${Math.round(shift)}px)` : '';
+    left.style.transform = t; focal.style.transform = t; right.style.transform = t;
   }
 
   function updateContext() {
@@ -283,6 +299,7 @@ export async function renderReader(root, docId, mode, navigate) {
       },
       onEnd: finished,
     });
+    pacer.limitGroup = (i, n) => (mode === 'guide' ? sameLineCount(i, n) : n);
     if (mode === 'rsvp') fitRsvpSize();
     pacer.show();
     updateProgress();
@@ -378,15 +395,8 @@ export async function renderReader(root, docId, mode, navigate) {
     showSizeValue();
   }
   function showSizeValue() {
-    if (mode === 'rsvp') {
-      sizeValue.textContent = `${rsvpSize}`;
-      sizeNote.textContent = rsvpSize < settings.fontSize
-        ? `Capped at ${rsvpSize} so most words fit on this screen${(mode === 'rsvp' ? settings.chunk : settings.guideChunk) > 1 ? ' (fewer words at a time allows bigger text)' : ''}. Turning the phone sideways allows bigger text.`
-        : '';
-    } else {
-      sizeValue.textContent = `${settings.guideFontSize}`;
-      sizeNote.textContent = '';
-    }
+    sizeValue.textContent = `${mode === 'rsvp' ? settings.fontSize : settings.guideFontSize}`;
+    sizeNote.textContent = mode === 'rsvp' ? 'Very long words shrink to fit the screen.' : '';
   }
   let sizeSaveTimer;
   sizeRange.addEventListener('input', () => {

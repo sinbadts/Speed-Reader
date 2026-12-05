@@ -10,7 +10,7 @@ import { h, toast, modal, getSettings, saveSettings, applyTheme, getPaces } from
 import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.4.0';
+export const APP_VERSION = '1.4.1';
 const view = document.getElementById('view');
 let cleanup = null;
 
