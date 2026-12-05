@@ -9,7 +9,7 @@ import { exportBackup, importBackup } from './backup.js';
 import { h, toast, modal, getSettings, saveSettings, applyTheme } from './ui.js';
 import { SHORTCUT_SCRIPT, oneTapScript } from './shortcut-script.js';
 
-export const APP_VERSION = '1.0.3';
+export const APP_VERSION = '1.0.4';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -427,10 +427,9 @@ function renderHelp() {
       h('li', {}, 'Tap "Copy the one-tap script" below, then open the Shortcuts app.'),
       h('li', {}, 'Touch and hold "Send to Speed Reader" and tap Edit.'),
       h('li', {}, 'Tap inside the JavaScript box, select all the old script, and paste.'),
-      h('li', {}, 'Remove "Copy to Clipboard" (and "Show Notification" if you added it): tap the ⓧ on the action, or swipe it to the left.'),
-      h('li', {}, 'Tap Search Actions at the bottom, type "Open URLs", and tap it so it goes below the JavaScript action. It should read "Open JavaScript Result".'),
-      h('li', {}, 'Tap Done.')),
-    h('p', { class: 'small' }, h('strong', {}, 'Making it from scratch? '), 'Follow the steps in the next box, but paste the one-tap script and use "Open URLs" instead of "Copy to Clipboard".'),
+      h('li', {}, 'Remove every action below the JavaScript box ("Open", "Copy to Clipboard", "Show Notification"): tap the ⓧ on each one.'),
+      h('li', {}, 'Tap Done. The shortcut is now just one action: "Run JavaScript on Shortcut Input".')),
+    h('p', { class: 'small' }, h('strong', {}, 'Making it from scratch? '), 'Follow the steps in the next box, but paste the one-tap script and skip "Copy to Clipboard". The JavaScript action is the only action.'),
     h('p', { class: 'small' }, h('strong', {}, 'Good to know: '), 'Safari keeps its own Speed Reader library, separate from the home-screen icon. Read your shared articles in Safari. Safari can clear a website\'s saved data if you don\'t open it for about a week, so use Settings → Save backup now and then.'),
     copyOneTap,
     h('pre', { class: 'script' }, oneTap)));

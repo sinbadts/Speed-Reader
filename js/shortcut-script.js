@@ -25,8 +25,11 @@ var payload = title.trim() + '\\n' + location.href + '\\n\\n' + text;`;
 // Clipboard version: the Shortcut copies the text, then you tap Paste in the app.
 export const SHORTCUT_SCRIPT = EXTRACT + '\ncompletion(payload);';
 
-// One-tap version: returns a web address that opens Speed Reader with the article
-// already loaded. The article goes after the #, which is never sent to a server.
+// One-tap version: the script itself moves the Safari tab to Speed Reader with the
+// article in the address, so the Shortcut needs no second action. The article goes
+// after the #, which is never sent to a server.
 export function oneTapScript(appUrl) {
-  return EXTRACT + `\ncompletion('${appUrl}#import=' + encodeURIComponent(payload));`;
+  return EXTRACT + `\nvar target = '${appUrl}#import=' + encodeURIComponent(payload);
+window.location.href = target;
+completion('Opening Speed Reader');`;
 }

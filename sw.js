@@ -1,6 +1,6 @@
 // Service worker: keeps a copy of the app on the phone so it works offline.
 // Bump VERSION whenever any app file changes, so phones pick up the new version.
-const VERSION = 'v1.0.3';
+const VERSION = 'v1.0.4';
 const CACHE = `speed-reader-${VERSION}`;
 const FILES = [
   './',
