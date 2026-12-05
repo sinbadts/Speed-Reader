@@ -22,7 +22,8 @@ export class Pacer {
 
   // Words shown together: up to `chunk` words, never crossing a sentence or paragraph end.
   groupAt(i) {
-    const n = Math.max(1, this.settings.chunk | 0);
+    let n = Math.max(1, this.settings.chunk | 0);
+    if (this.limitGroup && n > 1) n = Math.max(1, Math.min(n, this.limitGroup(i, n)));
     const out = [];
     let j = i;
     while (j < this.words.length && out.length < n) {
