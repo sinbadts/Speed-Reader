@@ -2,7 +2,7 @@
 import { db, uid } from './db.js';
 import { tokenize, sentenceStart, formatDuration } from './text.js';
 import { Pacer, splitForDisplay } from './rsvp.js';
-import { h, modal, toast, getSettings, saveSettings } from './ui.js';
+import { h, modal, toast, getSettings, saveSettings, getPaces } from './ui.js';
 
 export async function renderReader(root, docId, mode, navigate) {
   const doc = await db.get('docs', docId);
@@ -52,7 +52,7 @@ export async function renderReader(root, docId, mode, navigate) {
   const GUIDE_WIDTHS = [100, 85, 70, 55];
   // Three remembered speeds. Each item keeps its own choice; books start on "Book", articles on "Easy".
   const PACES = [['easy', 'Easy'], ['book', 'Book'], ['dense', 'Dense']];
-  const paces = settings.paces || { easy: settings.wpm + 50, book: settings.wpm, dense: Math.max(100, settings.wpm - 75) };
+  const paces = { ...getPaces(settings) };
   let pace = doc.pace || (hasChapters || words.length > 15000 ? 'book' : 'easy');
   settings.wpm = paces[pace];
   const paceSel = h('select', { 'aria-label': 'Speed preset' }, PACES.map(([v, l]) => h('option', { value: v }, l)));

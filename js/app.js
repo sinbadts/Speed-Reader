@@ -6,11 +6,11 @@ import { renderReader } from './reader.js';
 import { renderStats } from './stats.js';
 import { buildQuiz } from './quiz.js';
 import { exportBackup, importBackup } from './backup.js';
-import { h, toast, modal, getSettings, saveSettings, applyTheme } from './ui.js';
+import { h, toast, modal, getSettings, saveSettings, applyTheme, getPaces } from './ui.js';
 import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.3.0';
+export const APP_VERSION = '1.3.1';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -447,6 +447,13 @@ async function renderSettings() {
     input.addEventListener('change', () => saveSettings({ [key]: Number(input.value) }));
     return h('label', { class: 'setting' }, h('span', {}, label), out, input);
   };
+  const paceSlider = (label, key) => {
+    const out = h('span', { class: 'value' }, `${getPaces(s)[key]} wpm`);
+    const input = h('input', { type: 'range', min: 100, max: 1500, step: 25, value: getPaces(s)[key] });
+    input.addEventListener('input', () => { out.textContent = `${input.value} wpm`; });
+    input.addEventListener('change', () => saveSettings({ paces: { ...getPaces(s), [key]: Number(input.value) } }));
+    return h('label', { class: 'setting' }, h('span', {}, label), out, input);
+  };
   const check = (label, key) => {
     const input = h('input', { type: 'checkbox' });
     input.checked = !!s[key];
@@ -458,7 +465,9 @@ async function renderSettings() {
   theme.addEventListener('change', () => saveSettings({ theme: theme.value }));
 
   page.append(h('section', { class: 'card' }, h('h2', {}, 'Reading'),
-    num('Speed', 'wpm', 100, 1200, 25, ' wpm'),
+    paceSlider('Easy speed (articles)', 'easy'),
+    paceSlider('Book speed', 'book'),
+    paceSlider('Dense speed', 'dense'),
     num('Words at a time (RSVP)', 'chunk', 1, 5, 1),
     num('Words highlighted (Guide)', 'guideChunk', 1, 8, 1),
     num('Skip buttons jump by', 'skipWords', 5, 50, 5, ' words'),
