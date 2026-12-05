@@ -194,6 +194,8 @@ export async function renderReader(root, docId, mode, navigate) {
   // (the red letter moves off centre for that group); only a group wider than the
   // whole screen is shrunk.
   const measureCtx = document.createElement('canvas').getContext('2d');
+  const ANCHOR = 0.35;
+  const ticks = [h('div', { class: 'tick top' }), h('div', { class: 'tick bottom' })];
   let rsvpSize = settings.fontSize;
   function fontAt(px) { return `${px}px ${getComputedStyle(wordBox).fontFamily}`; }
   function fitRsvpSize() {
@@ -220,11 +222,19 @@ export async function renderReader(root, docId, mode, navigate) {
         size = Math.max(14, Math.floor(size * k));
         lw *= k; fw *= k; rw *= k;
       }
-      const half = avail / 2;
+      // The red letter sits ANCHOR of the way across (left of centre: most of a word
+      // comes after its red letter, so this leaves more room on the right).
+      const W = wordBox.clientWidth;
+      const x0 = (W - fw) * ANCHOR + fw / 2;
+      const leftSpace = x0 - 4;
+      const rightSpace = W - x0 - 4;
       const leftNeed = lw + fw / 2;
       const rightNeed = rw + fw / 2;
-      if (rightNeed > half) shift = -(rightNeed - half);
-      else if (leftNeed > half) shift = leftNeed - half;
+      if (rightNeed > rightSpace) shift = -(rightNeed - rightSpace);
+      else if (leftNeed > leftSpace) shift = leftNeed - leftSpace;
+      // Keep the little guide marks over the red letter.
+      const tickX = wordBox.offsetLeft + x0;
+      for (const t of ticks) t.style.left = `${tickX}px`;
     }
     wordBox.style.fontSize = size + 'px';
     const t = shift ? `translateX(${Math.round(shift)}px)` : '';
@@ -261,7 +271,7 @@ export async function renderReader(root, docId, mode, navigate) {
   function buildStage() {
     stage.replaceChildren();
     if (mode === 'rsvp') {
-      stage.append(h('div', { class: 'rsvp' }, h('div', { class: 'tick top' }), wordBox, h('div', { class: 'tick bottom' })), context, hint);
+      stage.append(h('div', { class: 'rsvp' }, ticks[0], wordBox, ticks[1]), context, hint);
     } else {
       guideBox.style.fontSize = settings.guideFontSize + 'px';
       guideBox.style.setProperty('--gw', (settings.guideWidth || 100) + '%');
