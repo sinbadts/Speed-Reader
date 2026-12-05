@@ -1,0 +1,103 @@
+// Safari inbox: the Shortcut drops articles into a small private Cloudflare Worker,
+// and the home-screen app collects them whenever it opens.
+import { getSettings, saveSettings } from './ui.js';
+
+export function newToken() {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+export function normalizeUrl(u) {
+  let s = (u || '').trim();
+  if (!s) return '';
+  if (!/^https?:\/\//i.test(s)) s = 'https://' + s;
+  try {
+    const url = new URL(s);
+    return url.origin; // the inbox lives at the root of its address
+  } catch (_) {
+    return '';
+  }
+}
+
+export async function inboxConfig() {
+  const s = await getSettings();
+  if (!s.inboxToken) await saveSettings({ inboxToken: newToken() });
+  return { url: s.inboxUrl || '', token: s.inboxToken, connected: !!s.inboxConnected };
+}
+
+async function call(url, token, path, opts = {}) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 12000);
+  try {
+    const res = await fetch(url + path, {
+      ...opts,
+      cache: 'no-store',
+      signal: ctrl.signal,
+      headers: { Authorization: 'Bearer ' + token, ...(opts.headers || {}) },
+    });
+    let body = {};
+    try { body = await res.json(); } catch (_) { /* not JSON */ }
+    if (!res.ok) throw new Error(body.error || `The inbox answered with error ${res.status}`);
+    return body;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Check the address and claim the inbox with this phone's token.
+export async function connectInbox(rawUrl) {
+  const url = normalizeUrl(rawUrl);
+  if (!url) throw new Error('That does not look like a web address.');
+  const { token } = await inboxConfig();
+  try {
+    await call(url, token, '/api/connect', { method: 'POST' });
+  } catch (e) {
+    if (e.name === 'AbortError' || e instanceof TypeError) {
+      throw new Error('Could not reach that address. Check it, and check that you tapped Deploy in Cloudflare.');
+    }
+    if (/wrong token/.test(e.message)) {
+      throw new Error('This inbox is already connected to a different token (for example from an earlier setup). In Cloudflare, open Workers KV → your inbox → delete the entry named "token", then connect again.');
+    }
+    if (/KV namespace/.test(e.message)) {
+      throw new Error('The inbox is running but storage is not attached yet: add the KV binding named INBOX (step 4).');
+    }
+    throw e;
+  }
+  await saveSettings({ inboxUrl: url, inboxConnected: true });
+  return url;
+}
+
+export async function disconnectInbox() {
+  await saveSettings({ inboxUrl: '', inboxConnected: false });
+}
+
+// Fetch waiting articles, save each with saveFn(text) -> docId, then remove it from the inbox.
+// Returns the ids of the saved docs, oldest first. Quietly does nothing when offline.
+let busy = null;
+export function collectInbox(saveFn) {
+  if (busy) return busy;
+  busy = (async () => {
+    const s = await getSettings();
+    if (!s.inboxUrl || !s.inboxConnected || !s.inboxToken || !navigator.onLine) return [];
+    let items = [];
+    try {
+      items = (await call(s.inboxUrl, s.inboxToken, '/api/items')).items || [];
+    } catch (e) {
+      console.warn('Inbox check failed', e);
+      return [];
+    }
+    const saved = [];
+    for (const it of items.sort((a, b) => a.at - b.at)) {
+      try {
+        const id = await saveFn(it.text);
+        if (id) saved.push(id);
+        await call(s.inboxUrl, s.inboxToken, '/api/items/' + encodeURIComponent(it.id), { method: 'DELETE' });
+      } catch (e) {
+        console.warn('Could not take article from inbox', e);
+      }
+    }
+    return saved;
+  })().finally(() => { busy = null; });
+  return busy;
+}

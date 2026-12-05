@@ -201,3 +201,7 @@ body.reading { padding-bottom: 0; }
   .tiles { grid-template-columns: repeat(3, 1fr); }
   .modal-backdrop { align-items: center; }
 }
+.steps { padding-left: 20px; }
+.steps li { margin-bottom: 6px; }
+details summary { cursor: pointer; color: var(--accent); padding: 8px 0; }
+details .btn { margin: 4px 6px 4px 0; }

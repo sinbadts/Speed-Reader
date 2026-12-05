@@ -34,18 +34,23 @@ Do this after the first pull request has been merged into `main`.
 2. Tap the **Share** button (square with an arrow), scroll down, tap **Add to Home Screen**, then **Add**.
 3. Open **Speed Reader** from the new icon. Always use this icon; it keeps its own library, separate from Safari.
 
-### 3. Set up "Send to Speed Reader" for Safari articles
+### 3. Set up the Safari inbox (one-tap sharing into the home-screen app)
 
-In the app, tap **Help**. The **One tap from Safari** box has the steps and a **Copy the one-tap script** button. Short version:
+Shared articles go to a tiny private inbox on Cloudflare's free plan. The home-screen app collects them when you open it and goes straight to the reader, so you keep one library and one set of settings.
 
-1. iPhone **Settings** → search **Allow Running Scripts** → turn it on.
-2. Shortcuts app → **+** → search actions for **Run JavaScript on Webpage** → paste the one-tap script in place of the sample code.
-3. Don't add any other action. The script opens Speed Reader itself.
-4. Tap **ⓘ / Details** → turn on **Show in Share Sheet** → in the new "Receive" box at the top, keep only **Safari web pages**. Rename the shortcut **Send to Speed Reader**.
+In the app, open **Settings → Safari inbox**. It walks you through each step:
 
-To use it: in Safari, **Share → Send to Speed Reader**. A Safari tab opens with the article ready to read. The article text stays on the phone: it travels after the `#` in the address, which browsers never send to a server.
+1. Sign up free at dash.cloudflare.com.
+2. **Workers & Pages → Create application → Start with Hello World → Get started**. Name it `speed-reader-inbox`, then tap **Deploy**.
+3. **Storage & Databases → Workers KV → Create instance** named `speed-reader-inbox`.
+4. On the worker: **Bindings → Add binding → KV namespace**, with variable name `INBOX`.
+5. In the app, tap **Copy inbox code**. In Cloudflare, tap **Edit code**, paste over everything, then tap **Deploy**.
+6. Paste the worker's `.workers.dev` address into the app and tap **Connect**.
+7. Tap **Copy Shortcut script** and paste it into the "Send to Speed Reader" shortcut. It is the only action, so remove any others.
 
-Safari keeps its own library, separate from the home-screen icon, and may clear it if the site goes unused for about a week, so keep backups. The Help page also has a copy-and-paste version that works with the home-screen app.
+**Privacy:** the inbox code (`worker/inbox-worker.js`) has no passwords in it. The app makes a random private key. The first key that connects is the only one the inbox accepts after that. Articles wait at most a week, and the app deletes each one from the inbox once it has saved it.
+
+**Alternative:** Help → "read shared articles in a Safari tab" needs no Cloudflare account. The catch is that Safari keeps a separate library and separate settings.
 
 ### 4. Back up now and then
 
@@ -57,6 +62,7 @@ iPhone can clear a web app's saved data if it goes unused for a few weeks. The a
 
 - Plain HTML, CSS and JavaScript modules. No build step. `index.html` is the entry point.
 - Data lives in IndexedDB (`js/db.js`). The backup format is in `js/backup.js`.
+- `worker/inbox-worker.js` is the Cloudflare Worker for the Safari inbox (KV binding `INBOX`). It is not served as part of the app, except so the app can copy it.
 - `sw.js` caches the app for offline use. **When you change any file, bump `VERSION` in `sw.js`**, or phones keep the old copy. The app then shows "A new version is ready → Update".
 - PDF reading uses Mozilla's pdf.js 4.10.38 (Apache 2.0), stored in `vendor/pdfjs/`. EPUB reading uses the browser's built-in decompression (`js/zip.js`), so it needs iOS 16.4 or newer.
 - Local test: run `python3 -m http.server` in the folder's parent and open `http://localhost:8000/speed-reader/`.
