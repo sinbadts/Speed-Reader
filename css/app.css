@@ -122,9 +122,12 @@ body.reading { padding-bottom: 0; }
 
 .guide-text {
   position: absolute; inset: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
-  padding: 10px max(20px, calc(50% - var(--gw, 100%) / 2)) 40vh; font-family: Georgia, "Iowan Old Style", serif; font-size: 20px; line-height: 1.65;
+  padding: 0 max(20px, calc(50% - var(--gw, 100%) / 2)); font-family: Georgia, "Iowan Old Style", serif; font-size: 20px; line-height: 1.65;
 }
 .guide-text p { margin: 0 0 1em; }
+/* Room above and below so the first and last lines can sit at the reading line. */
+.guide-text::before { content: ''; display: block; height: 33%; }
+.guide-text::after { content: ''; display: block; height: 67%; }
 .guide-text span { border-radius: 4px; }
 .guide-text span.hl { background: var(--hl); box-shadow: 0 2px 0 var(--accent); }
 .reader.mode-guide.playing .guide-text span:not(.hl) { opacity: .8; }
@@ -218,3 +221,12 @@ details .btn { margin: 4px 6px 4px 0; }
 .ctl.tiny { width: 34px; height: 34px; font-size: 14px; flex: none; }
 .reader-top .chip[hidden] { display: none; }
 .speed-group { display: flex; align-items: center; gap: 6px; }
+.size-panel { padding: 6px 16px 10px; border-bottom: 1px solid var(--line); }
+.size-panel[hidden] { display: none; }
+.size-row { display: flex; align-items: center; gap: 10px; }
+.size-range { flex: 1; min-width: 0; accent-color: var(--accent); }
+.size-a { color: var(--muted); font-family: Georgia, serif; }
+.size-a.small-a { font-size: 14px; } .size-a.big-a { font-size: 24px; }
+.size-value { min-width: 2.2em; text-align: right; font-variant-numeric: tabular-nums; }
+.size-note:empty { display: none; }
+.size-note { margin-top: 4px; }
