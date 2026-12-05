@@ -48,16 +48,26 @@ export async function renderReader(root, docId, mode, navigate) {
   const chunkSel = h('select', { 'aria-label': 'Words at a time' },
     [1, 2, 3, 4, 5].map((n) => h('option', { value: n }, `${n} word${n > 1 ? 's' : ''}`)));
   const modeBtn = h('button', { class: 'chip' });
+  const hasChapters = !!(doc.chapters && doc.chapters.length > 1);
+  const GUIDE_WIDTHS = [100, 85, 70, 55];
+  const widthBtn = h('button', { class: 'chip', 'aria-label': 'Column width', onclick: () => cycleWidth() }, '↔');
   const stage = h('div', { class: 'stage' });
 
   const top = h('header', { class: 'reader-top' },
     h('a', { href: '#/', class: 'back', 'aria-label': 'Back to library' }, '‹'),
     h('div', { class: 'reader-title' }, doc.title),
+    widthBtn,
     modeBtn,
-    doc.chapters && doc.chapters.length > 1 ? h('button', { class: 'chip', onclick: showChapters }, '☰') : null);
+    hasChapters ? h('button', { class: 'chip', onclick: showChapters, 'aria-label': 'Chapters' }, '☰') : null);
 
   const controls = h('footer', { class: 'reader-bottom' },
-    progress, progressLabel,
+    progress,
+    hasChapters
+      ? h('div', { class: 'chapter-nav' },
+        h('button', { class: 'ctl tiny', onclick: () => chapterStep(-1), 'aria-label': 'Previous chapter' }, '⏮'),
+        progressLabel,
+        h('button', { class: 'ctl tiny', onclick: () => chapterStep(1), 'aria-label': 'Next chapter' }, '⏭'))
+      : progressLabel,
     h('div', { class: 'row controls' },
       h('button', { class: 'ctl', onclick: () => backSentence(), 'aria-label': 'Back to start of sentence' }, '⟲'),
       h('button', { class: 'ctl', onclick: () => jump(-settings.skipWords), 'aria-label': 'Back' }, '«'),
@@ -211,12 +221,14 @@ export async function renderReader(root, docId, mode, navigate) {
       stage.append(h('div', { class: 'rsvp' }, h('div', { class: 'tick top' }), wordBox, h('div', { class: 'tick bottom' })), context, hint);
     } else {
       guideBox.style.fontSize = settings.guideFontSize + 'px';
+      guideBox.style.setProperty('--gw', (settings.guideWidth || 100) + '%');
       stage.append(guideBox);
       guideRange = [0, -1];
     }
     modeBtn.textContent = mode === 'rsvp' ? 'Guide' : 'RSVP';
     modeBtn.setAttribute('aria-label', mode === 'rsvp' ? 'Switch to guide mode' : 'Switch to RSVP mode');
     wrap.className = `reader mode-${mode}`;
+    widthBtn.hidden = mode !== 'guide';
     chunkSel.value = String(mode === 'rsvp' ? settings.chunk : settings.guideChunk);
     wpmLabel.textContent = `${settings.wpm} wpm`;
   }
@@ -317,6 +329,31 @@ export async function renderReader(root, docId, mode, navigate) {
   function onHidden() { if (document.hidden) { pacer.pause(); persist(); } }
   document.addEventListener('visibilitychange', onHidden);
   const autosave = setInterval(() => { if (pacer.playing) persist(); }, 15000);
+
+  async function cycleWidth() {
+    const cur = GUIDE_WIDTHS.indexOf(settings.guideWidth || 100);
+    const next = GUIDE_WIDTHS[(cur + 1) % GUIDE_WIDTHS.length];
+    settings.guideWidth = next;
+    guideBox.style.setProperty('--gw', next + '%');
+    const first = highlighted[0];
+    if (first) first.scrollIntoView({ block: 'center' });
+    toast(next === 100 ? 'Column: full width' : `Column: ${next}% of the screen`, { ms: 1200 });
+    await saveSettings({ guideWidth: next });
+  }
+
+  function chapterStep(dir) {
+    const i = pacer.index;
+    const chs = doc.chapters;
+    let cur = 0;
+    for (let k = 0; k < chs.length; k++) if (chs[k].wordIndex <= i) cur = k;
+    // "Previous" goes to the start of this chapter first if we're more than a few words in.
+    let target = dir > 0 ? cur + 1 : (i - chs[cur].wordIndex > 20 ? cur : cur - 1);
+    if (target < 0) target = 0;
+    if (target >= chs.length) { toast('This is the last chapter.', { ms: 1500 }); return; }
+    pacer.seek(chs[target].wordIndex);
+    updateContext();
+    toast(chs[target].title, { ms: 1200 });
+  }
 
   async function showChapters() {
     const was = pacer.playing;

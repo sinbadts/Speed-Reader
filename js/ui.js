@@ -56,6 +56,7 @@ export const DEFAULT_SETTINGS = {
   fontSize: 44, // RSVP word size in px
   guideFontSize: 20,
   guideChunk: 3,
+  guideWidth: 100, // guide-mode column width, % of screen
   theme: 'dark',
   skipWords: 10,
   quizAfterFinish: true,
