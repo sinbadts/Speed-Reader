@@ -82,6 +82,11 @@ export function getSettings() {
   }
   return settingsPromise;
 }
+// Easy / Book / Dense speeds. Before they existed there was one speed, so start from it.
+export function getPaces(s) {
+  return s.paces || { easy: s.wpm + 50, book: s.wpm, dense: Math.max(100, s.wpm - 75) };
+}
+
 export async function saveSettings(patch) {
   const s = await getSettings();
   Object.assign(s, patch, { savedAt: Date.now() });
