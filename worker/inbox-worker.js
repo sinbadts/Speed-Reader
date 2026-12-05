@@ -15,7 +15,11 @@
 //   GET    /api/items                list waiting articles
 //   POST   /api/items                add an article (body = text)
 //   DELETE /api/items/ID             remove an article after the app saved it
+//   GET    /api/version              which features this inbox has
+//   GET    /books/search?q=&topic=&page=  search Project Gutenberg (via gutendex.com)
+//   GET    /books/get/ID             download one Gutenberg book (EPUB, or text)
 
+const VERSION = 2; // 2 = adds free-book search and download
 const MAX_ITEMS = 30;
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // unread articles are dropped after a week
 
@@ -145,6 +149,63 @@ export default {
       if (text.length > 5_000_000) return resultPage(false, 'That article is too large.');
       await addItem(env, text);
       return resultPage(true, 'Open Speed Reader from your home screen and the article opens by itself. You can close this tab.');
+    }
+
+    if (path === '/api/version' && request.method === 'GET') return json({ version: VERSION });
+
+    // ----- Free books (Project Gutenberg). Requires the same private key, so this
+    // never becomes an open download relay for strangers.
+    if (path.startsWith('/books/') && request.method === 'GET') {
+      const auth = await checkToken(bearer(request), env);
+      if (!auth.ok) return json({ error: auth.reason }, 401);
+      const UA = { 'User-Agent': 'SpeedReaderPersonal/1.0 (one person reading on their phone)' };
+
+      if (path === '/books/search') {
+        const q = (url.searchParams.get('q') || '').slice(0, 200);
+        const page = Math.max(1, Math.min(50, parseInt(url.searchParams.get('page') || '1', 10) || 1));
+        const api = new URL('https://gutendex.com/books/');
+        const topic = (url.searchParams.get('topic') || '').slice(0, 60);
+        if (q) api.searchParams.set('search', q);
+        if (topic) api.searchParams.set('topic', topic);
+        api.searchParams.set('languages', 'en');
+        api.searchParams.set('mime_type', 'application/epub');
+        if (page > 1) api.searchParams.set('page', String(page));
+        const res = await fetch(api, { headers: UA, cf: { cacheTtl: 86400, cacheEverything: true } });
+        if (!res.ok) return json({ error: `The book catalog answered with error ${res.status}` }, 502);
+        const data = await res.json();
+        return json({
+          count: data.count || 0,
+          more: !!data.next,
+          results: (data.results || []).map((b) => ({
+            id: b.id,
+            title: b.title,
+            authors: (b.authors || []).map((a) => a.name),
+            downloads: b.download_count || 0,
+          })),
+        });
+      }
+
+      const m = path.match(/^\/books\/get\/(\d{1,7})$/);
+      if (m) {
+        const id = m[1];
+        const tries = [
+          [`https://www.gutenberg.org/ebooks/${id}.epub.noimages`, 'application/epub+zip'],
+          [`https://www.gutenberg.org/ebooks/${id}.epub3.images`, 'application/epub+zip'],
+          [`https://www.gutenberg.org/cache/epub/${id}/pg${id}.txt`, 'text/plain;charset=utf-8'],
+        ];
+        let last = 0;
+        for (const [src, type] of tries) {
+          const res = await fetch(src, { headers: UA, redirect: 'follow', cf: { cacheTtl: 604800, cacheEverything: true } });
+          last = res.status;
+          if (res.ok) {
+            return new Response(res.body, {
+              headers: { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Book-Format': type.startsWith('text') ? 'txt' : 'epub', ...CORS, 'Access-Control-Expose-Headers': 'X-Book-Format' },
+            });
+          }
+        }
+        return json({ error: `Project Gutenberg did not send the book (error ${last})` }, 502);
+      }
+      return json({ error: 'not found' }, 404);
     }
 
     if (path === '/api/connect' && request.method === 'POST') {

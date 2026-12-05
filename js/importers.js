@@ -213,3 +213,31 @@ export async function importPdf(file, onProgress) {
   }
   return { title, text: pages.join('\n\n'), chapters, source: file.name };
 }
+
+// ---------- Project Gutenberg boilerplate ----------
+// Gutenberg books start and end with license text. Keep only the book itself,
+// and shift chapter markers to match.
+export function stripGutenberg(doc) {
+  const text = doc.text;
+  const start = text.search(/\*\*\*\s*START OF (THE|THIS) PROJECT GUTENBERG[^*]*\*\*\*/i);
+  const endMatch = text.search(/\*\*\*\s*END OF (THE|THIS) PROJECT GUTENBERG/i);
+  if (start < 0 && endMatch < 0) return doc;
+  let from = 0;
+  if (start >= 0) {
+    const close = text.indexOf('***', text.indexOf('***', start) + 3);
+    from = close >= 0 ? close + 3 : start;
+  }
+  const to = endMatch > from ? endMatch : text.length;
+  const cutWords = countWords(text.slice(0, from));
+  const keptWords = countWords(text.slice(from, to));
+  const shifted = (doc.chapters || []).map((c) => ({ ...c, wordIndex: c.wordIndex - cutWords }));
+  const chapters = shifted.filter((c, i) => {
+    const next = shifted[i + 1];
+    if (c.wordIndex < 0) { // keep the section the book starts in, moved to the start
+      if (next && next.wordIndex <= 0) return false;
+      c.wordIndex = 0;
+    }
+    return c.wordIndex < keptWords;
+  });
+  return { ...doc, text: cleanText(text.slice(from, to)), chapters: chapters.length ? chapters : null };
+}

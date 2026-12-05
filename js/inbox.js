@@ -101,3 +101,53 @@ export function collectInbox(saveFn) {
   })().finally(() => { busy = null; });
   return busy;
 }
+
+// ---------- Free books through the inbox ----------
+async function inboxOrThrow() {
+  const s = await getSettings();
+  if (!s.inboxUrl || !s.inboxConnected) {
+    const e = new Error('Free-book search uses your Safari inbox. Set it up first in Settings → Safari inbox.');
+    e.code = 'NO_INBOX';
+    throw e;
+  }
+  return s;
+}
+
+export async function searchBooks(q, page = 1, topic = '') {
+  const s = await inboxOrThrow();
+  const qs = new URLSearchParams({ q, page: String(page) });
+  if (topic) qs.set('topic', topic);
+  try {
+    return await call(s.inboxUrl, s.inboxToken, '/books/search?' + qs);
+  } catch (e) {
+    if (/not found/.test(e.message)) {
+      const err = new Error('Your inbox is running the older code. Paste the new inbox code into Cloudflare once (steps below).');
+      err.code = 'OLD_WORKER';
+      throw err;
+    }
+    throw e;
+  }
+}
+
+// Returns a File (EPUB or plain text) for a Project Gutenberg book id.
+export async function downloadBook(id, title) {
+  const s = await inboxOrThrow();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 60000);
+  try {
+    const res = await fetch(`${s.inboxUrl}/books/get/${encodeURIComponent(id)}`, {
+      headers: { Authorization: 'Bearer ' + s.inboxToken }, cache: 'no-store', signal: ctrl.signal,
+    });
+    if (!res.ok) {
+      let msg = `error ${res.status}`;
+      try { msg = (await res.json()).error || msg; } catch (_) { /* not JSON */ }
+      throw new Error(msg);
+    }
+    const kind = res.headers.get('X-Book-Format') || (/(epub|zip)/.test(res.headers.get('Content-Type') || '') ? 'epub' : 'txt');
+    const blob = await res.blob();
+    const safe = String(title || `gutenberg-${id}`).replace(/[^\w\- ]+/g, '').slice(0, 60) || `gutenberg-${id}`;
+    return new File([blob], `${safe}.${kind}`, { type: kind === 'epub' ? 'application/epub+zip' : 'text/plain' });
+  } finally {
+    clearTimeout(timer);
+  }
+}

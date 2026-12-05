@@ -205,3 +205,9 @@ body.reading { padding-bottom: 0; }
 .steps li { margin-bottom: 6px; }
 details summary { cursor: pointer; color: var(--accent); padding: 8px 0; }
 details .btn { margin: 4px 6px 4px 0; }
+.doc.book { align-items: center; }
+.doc.book .doc-main { cursor: default; }
+.book-action { padding: 0 12px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px; }
+.chip { border: 1px solid var(--line, #ccc); background: transparent; color: inherit; border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 0.9rem; }
+.chip.on { background: var(--accent, #c0392b); border-color: var(--accent, #c0392b); color: var(--accent-text); }

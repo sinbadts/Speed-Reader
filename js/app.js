@@ -1,16 +1,16 @@
 // App entry: routing and the library / add / quiz / settings / help screens.
 import { db, uid, requestPersistence } from './db.js';
 import { cleanText, countWords, splitTitle, tokenize, formatDuration } from './text.js';
-import { importFromUrl, importEpub, importPdf } from './importers.js';
+import { importFromUrl, importEpub, importPdf, stripGutenberg } from './importers.js';
 import { renderReader } from './reader.js';
 import { renderStats } from './stats.js';
 import { buildQuiz } from './quiz.js';
 import { exportBackup, importBackup } from './backup.js';
 import { h, toast, modal, getSettings, saveSettings, applyTheme } from './ui.js';
 import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js';
-import { inboxConfig, connectInbox, disconnectInbox, collectInbox } from './inbox.js';
+import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.1.1';
+export const APP_VERSION = '1.2.0';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -34,6 +34,7 @@ async function route() {
       case 'read': cleanup = await renderReader(view, parts[1], 'rsvp', navigate); break;
       case 'guide': cleanup = await renderReader(view, parts[1], 'guide', navigate); break;
       case 'add': await renderAdd(params); break;
+      case 'books': await renderBooks(params); break;
       case 'stats': await renderStats(view); break;
       case 'settings': await renderSettings(); break;
       case 'help': renderHelp(); break;
@@ -260,7 +261,7 @@ async function renderAdd(params) {
       else if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
         r = await importPdf(file, (p, n) => { status.textContent = `Reading page ${p} of ${n}…`; });
       } else r = { title: file.name.replace(/\.txt$/i, ''), text: await file.text(), source: file.name };
-      const id = await saveDoc(r);
+      const id = await saveDoc(stripGutenberg(r));
       status.textContent = '';
       if (id) navigate(`#/read/${id}`);
     } catch (e) {
@@ -279,6 +280,98 @@ async function renderAdd(params) {
   page.append(h('p', { class: 'muted small center' }, h('a', { href: '#/help' }, 'How to send articles from Safari (including NYT and other sites you log in to)')));
   view.append(page);
   if (params.get('focus') === 'paste') textIn.focus();
+}
+
+// ---------- Free books ----------
+async function addGutenbergBook(book, btn) {
+  const source = `gutenberg:${book.id}`;
+  const existing = (await db.listDocs()).find((d) => d.source === source);
+  if (existing) { navigate(`#/read/${existing.id}`); return; }
+  btn.disabled = true; btn.textContent = 'Downloading…';
+  try {
+    const file = await downloadBook(book.id, book.title);
+    btn.textContent = 'Opening…';
+    let r = file.name.endsWith('.epub') ? await importEpub(file) : { title: book.title, text: await file.text() };
+    const author = book.authors && book.authors[0] ? book.authors[0].split(',').reverse().join(' ').trim() : '';
+    r = stripGutenberg({ ...r, title: author ? `${book.title} — ${author}` : book.title, source });
+    const id = await saveDoc(r);
+    if (id) { toast('Added to your library.'); navigate(`#/read/${id}`); }
+  } catch (e) {
+    console.error(e);
+    modal({ title: 'Could not add that book', body: `${e.message}. You can also get it from gutenberg.org in Safari (see the bottom of this page).` });
+    btn.disabled = false; btn.textContent = 'Add';
+  }
+}
+
+async function renderBooks(params) {
+  const page = h('div', { class: 'page' }, h('h1', {}, 'Free books'));
+  view.append(page);
+  const cfg = await inboxConfig();
+  const sources = h('section', { class: 'card' }, h('h2', {}, 'Other ways to get free books'),
+    h('ul', { class: 'small steps' },
+      h('li', {}, h('a', { href: 'https://standardebooks.org/ebooks', target: '_blank', rel: 'noopener' }, 'Standard Ebooks'),
+        ': carefully edited, nicely formatted classics. Open a book, tap Download → "Compatible epub", then in Speed Reader tap Add → Choose file.'),
+      h('li', {}, h('a', { href: 'https://www.gutenberg.org', target: '_blank', rel: 'noopener' }, 'Project Gutenberg website'),
+        ': if the search here fails, find the book there, tap "EPUB3" (or "EPUB (no images)"), then Add → Choose file.')),
+    h('p', { class: 'muted small' }, 'Books you buy from Kindle or Apple Books are copy-protected and can\'t be opened.'));
+
+  if (!cfg.connected) {
+    page.append(h('section', { class: 'card' },
+      h('p', {}, 'Searching Project Gutenberg from here uses your Safari inbox, because Gutenberg doesn\'t let apps download books directly.'),
+      h('a', { class: 'btn primary', href: '#/settings' }, 'Set up the Safari inbox')), sources);
+    return;
+  }
+
+  const q = h('input', { type: 'search', class: 'input', placeholder: 'Title or author, e.g. Austen', value: params.get('q') || '', enterkeyhint: 'search' });
+  const go = h('button', { class: 'btn primary' }, 'Search');
+  const list = h('ul', { class: 'doc-list' });
+  const note = h('p', { class: 'muted small' });
+  const more = h('button', { class: 'btn', hidden: true }, 'More results');
+  let current = 1;
+  let topic = params.get('topic') || '';
+  const TOPICS = [['', 'Popular'], ['fiction', 'Fiction'], ['mystery', 'Mystery'], ['adventure', 'Adventure'], ['science fiction', 'Sci-fi'], ['romance', 'Romance'], ['history', 'History'], ['biography', 'Biography'], ['philosophy', 'Philosophy'], ['poetry', 'Poetry'], ['children', 'Children'], ['humor', 'Humor']];
+  const chips = h('div', { class: 'chips' });
+  const paint = () => chips.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.t === topic));
+  for (const [t, label] of TOPICS) {
+    const b = h('button', { class: 'chip', 'data-t': t }, label);
+    b.addEventListener('click', () => { topic = t; paint(); setHash(); load(true); });
+    chips.append(b);
+  }
+  paint();
+  const setHash = () => { const p = new URLSearchParams(); if (q.value.trim()) p.set('q', q.value.trim()); if (topic) p.set('topic', topic); history.replaceState(null, '', '#/books' + (p.toString() ? '?' + p : '')); };
+  const owned = new Map((await db.listDocs()).filter((d) => /^gutenberg:/.test(d.source || '')).map((d) => [d.source, d.id]));
+
+  async function load(reset) {
+    if (reset) { current = 1; list.replaceChildren(); }
+    note.textContent = 'Searching…';
+    more.hidden = true;
+    try {
+      const r = await searchBooks(q.value.trim(), current, topic);
+      const label = (TOPICS.find(([t]) => t === topic) || [])[1];
+      note.textContent = q.value.trim() || topic ? `${r.count.toLocaleString()} books${topic ? ` in ${label}` : ''}, most popular first` : 'Most popular on Project Gutenberg';
+      for (const b of r.results) {
+        const have = owned.get(`gutenberg:${b.id}`);
+        const btn = h('button', { class: have ? 'btn small' : 'btn small primary' }, have ? 'Open' : 'Add');
+        btn.addEventListener('click', () => (have ? navigate(`#/read/${have}`) : addGutenbergBook(b, btn)));
+        list.append(h('li', { class: 'doc book' },
+          h('div', { class: 'doc-main' },
+            h('div', { class: 'doc-title' }, b.title),
+            h('div', { class: 'doc-meta' }, (b.authors || []).map((a) => a.split(',').reverse().join(' ').trim()).join(', ') || 'Unknown author')),
+          h('div', { class: 'book-action' }, btn)));
+      }
+      if (!r.results.length) note.textContent = 'No books found. Try fewer words, or just the author\'s last name.';
+      more.hidden = !r.more;
+    } catch (e) {
+      note.textContent = '';
+      list.append(h('li', { class: 'card error small' }, e.message, e.code === 'OLD_WORKER' ? updateInboxSteps() : ''));
+    }
+  }
+  go.addEventListener('click', () => { setHash(); load(true); });
+  q.addEventListener('keydown', (e) => { if (e.key === 'Enter') go.click(); });
+  more.addEventListener('click', () => { current++; load(false); });
+
+  page.append(h('div', { class: 'row' }, q, go), chips, note, list, more, sources);
+  load(true);
 }
 
 // ---------- Quiz ----------
@@ -587,12 +680,25 @@ async function inboxCard() {
       h('div', { class: 'row wrap' },
         h('button', { class: 'btn primary', onclick: () => copyText(script, 'Shortcut script copied.') }, 'Copy Shortcut script'),
         h('button', { class: 'btn', onclick: async () => { toast('Checking…'); if (!(await checkInbox())) toast('The inbox is empty.'); } }, 'Check inbox now')),
+      h('details', { class: 'small' }, h('summary', {}, 'Update the inbox code'), updateInboxSteps()),
       h('details', { class: 'small' }, h('summary', {}, 'Change or disconnect'),
         h('p', { class: 'muted' }, 'The script contains this phone\'s private key, so don\'t share it. Articles wait in the inbox for up to a week, and the app deletes each one from the inbox as soon as it saves it.'),
         urlIn, connectBtn, copyCode,
         h('button', { class: 'btn danger', onclick: async () => { await disconnectInbox(); toast('Inbox disconnected.'); route(); } }, 'Disconnect')));
   }
   return card;
+}
+
+function updateInboxSteps() {
+  return h('div', { class: 'small' },
+    h('ol', { class: 'small steps' },
+      h('li', {}, 'Tap "Copy inbox code" below. A computer is easiest: open this app\'s address there, go to Settings, and copy from there.'),
+      h('li', {}, 'At dash.cloudflare.com open Build → Compute → Workers → speed-reader-inbox → Edit code (the </> icon).'),
+      h('li', {}, 'Select all of the old code, delete it, paste the new code, and tap Deploy. Nothing else changes: your phone stays connected and the Shortcut stays the same.')),
+    h('button', { class: 'btn', onclick: async () => {
+      try { copyText(await (await fetch('./worker/inbox-worker.js', { cache: 'no-store' })).text(), 'Inbox code copied. Paste it in Cloudflare.'); }
+      catch (_) { toast('Could not load the code. Are you online?'); }
+    } }, 'Copy inbox code'));
 }
 
 // ---------- Offline support and updates ----------
