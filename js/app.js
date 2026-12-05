@@ -10,7 +10,7 @@ import { h, toast, modal, getSettings, saveSettings, applyTheme } from './ui.js'
 import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox } from './inbox.js';
 
-export const APP_VERSION = '1.1.0';
+export const APP_VERSION = '1.1.1';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -570,11 +570,11 @@ async function inboxCard() {
       h('p', { class: 'small' }, h('strong', {}, 'One-time setup, about 15 minutes. '), 'You can do it all on this iPhone in Safari. A computer is easier for step 5.'),
       h('ol', { class: 'small steps' },
         h('li', {}, 'In Safari, go to dash.cloudflare.com and sign up (free, email and password). Confirm the email they send you.'),
-        h('li', {}, 'Tap Workers & Pages (in the ☰ menu on a phone) → Create application → Start with Hello World → Get started. Name it speed-reader-inbox and tap Deploy. If it asks you to pick a workers.dev subdomain first, any name is fine.'),
-        h('li', {}, 'In the ☰ menu, open Storage & Databases → Workers KV → Create instance. Name it speed-reader-inbox and tap Create.'),
-        h('li', {}, 'Go back to Workers & Pages → speed-reader-inbox → Bindings → Add binding → KV namespace. Type INBOX as the Variable name, choose speed-reader-inbox, and tap Add binding.'),
-        h('li', {}, 'Come back to this screen and tap "Copy inbox code" below. In Cloudflare, open speed-reader-inbox → Edit code. Tap in the code, select all, paste, and tap Deploy.'),
-        h('li', {}, 'Copy the worker\'s address (it ends in .workers.dev, shown on the worker\'s page) and paste it in the box below. Tap Connect.')),
+        h('li', {}, 'In the ☰ menu open Build → Compute → Workers (older screens call it Workers & Pages) → Create → Start with Hello World → Get started. Name it speed-reader-inbox and tap Deploy. If it asks you to pick a workers.dev subdomain first, any name is fine.'),
+        h('li', {}, 'In the ☰ menu, open Storage & Databases → Workers KV → Create. Name it speed-reader-inbox and tap Create.'),
+        h('li', {}, 'Go back to Compute → Workers → speed-reader-inbox → Bindings → Add binding → KV namespace. Type INBOX as the Variable name, choose speed-reader-inbox, and tap Add binding. If the namespace list is empty, refresh the page and try again.'),
+        h('li', {}, 'Come back to this screen and tap "Copy inbox code" below. In Cloudflare, open speed-reader-inbox → Edit code (the </> icon, top right; try Safari\'s aA → Request Desktop Website if hidden). Tap at the end of the code and hold ⌫ until it is empty. Paste with a three-finger pinch-out or the keyboard\'s clipboard button (Cloudflare\'s own Paste menu doesn\'t work in Safari), then tap Deploy.'),
+        h('li', {}, 'Copy the worker\'s short address, https://speed-reader-inbox.<your-name>.workers.dev (not the longer preview links), paste it in the box below, and tap Connect.')),
       copyCode, urlIn, connectBtn);
   } else {
     const script = inboxScript(cfg.url, cfg.token);

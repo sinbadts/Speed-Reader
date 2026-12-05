@@ -41,10 +41,10 @@ Shared articles go to a tiny private inbox on Cloudflare's free plan. The home-s
 In the app, open **Settings → Safari inbox**. It walks you through each step:
 
 1. Sign up free at dash.cloudflare.com.
-2. **Workers & Pages → Create application → Start with Hello World → Get started**. Name it `speed-reader-inbox`, then tap **Deploy**.
+2. **Build → Compute → Workers → Create → Start with Hello World → Get started**. Name it `speed-reader-inbox`, then tap **Deploy**.
 3. **Storage & Databases → Workers KV → Create instance** named `speed-reader-inbox`.
-4. On the worker: **Bindings → Add binding → KV namespace**, with variable name `INBOX`.
-5. In the app, tap **Copy inbox code**. In Cloudflare, tap **Edit code**, paste over everything, then tap **Deploy**.
+4. On the worker: **Bindings → Add binding → KV namespace**, with variable name `INBOX` (refresh the page if the namespace list is empty).
+5. In the app, tap **Copy inbox code**. In Cloudflare, tap **Edit code**, clear it, and paste with iPhone's own paste (three-finger pinch-out or the keyboard clipboard button; Cloudflare's Paste menu fails in Safari). Then tap **Deploy**. A computer is easier here.
 6. Paste the worker's `.workers.dev` address into the app and tap **Connect**.
 7. Tap **Copy Shortcut script** and paste it into the "Send to Speed Reader" shortcut. It is the only action, so remove any others.
 
