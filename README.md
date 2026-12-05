@@ -40,7 +40,7 @@ In the app, tap **Help**. The **One tap from Safari** box has the steps and a **
 
 1. iPhone **Settings** → search **Allow Running Scripts** → turn it on.
 2. Shortcuts app → **+** → search actions for **Run JavaScript on Webpage** → paste the one-tap script in place of the sample code.
-3. Add **Open URLs** below it (it should read "Open JavaScript Result").
+3. Don't add any other action. The script opens Speed Reader itself.
 4. Tap **ⓘ / Details** → turn on **Show in Share Sheet** → in the new "Receive" box at the top, keep only **Safari web pages**. Rename the shortcut **Send to Speed Reader**.
 
 To use it: in Safari, **Share → Send to Speed Reader**. A Safari tab opens with the article ready to read. The article text stays on the phone: it travels after the `#` in the address, which browsers never send to a server.
