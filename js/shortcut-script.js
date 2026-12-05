@@ -5,7 +5,7 @@ var best = null, bestLen = 0;
 sels.forEach(function (s) {
   document.querySelectorAll(s).forEach(function (el) {
     var n = 0;
-    el.querySelectorAll('p').forEach(function (p) { n += p.innerText.length; });
+    el.querySelectorAll('p').forEach(function (p) { n += (p.innerText || p.textContent || '').length; });
     if (n > bestLen) { best = el; bestLen = n; }
   });
 });
@@ -14,10 +14,11 @@ var out = [];
 root.querySelectorAll('h1,h2,h3,h4,p,li,blockquote,pre').forEach(function (el) {
   if (el.closest('nav,footer,aside,figure,form,[aria-hidden="true"]')) return;
   if (el.querySelector('p,li,blockquote')) return;
-  var t = el.innerText.trim();
+  var t = (el.innerText || '').trim();
+  if (!t) t = (el.textContent || '').replace(/\\s+/g, ' ').trim(); // text the page hides from view
   if (t) out.push(t);
 });
-var text = out.length > 2 ? out.join('\\n\\n') : root.innerText;
+var text = out.length > 2 ? out.join('\\n\\n') : (root.innerText || root.textContent || '');
 var meta = document.querySelector('meta[property="og:title"]');
 var title = (meta && meta.content) || document.title || 'Untitled';
 var payload = title.trim() + '\\n' + location.href + '\\n\\n' + text;`;
@@ -32,4 +33,25 @@ export function oneTapScript(appUrl) {
   return EXTRACT + `\nvar target = '${appUrl}#import=' + encodeURIComponent(payload);
 window.location.href = target;
 completion('Opening Speed Reader');`;
+}
+
+// Inbox version: sends the article to your private Cloudflare inbox, so it shows up
+// in the home-screen app (one library, one set of settings). The token and article
+// travel after the #, so they never appear in any server log.
+export function inboxScript(inboxUrl, token) {
+  return EXTRACT + `
+var inbox = '${inboxUrl}', key = '${token}';
+function viaAddress() { window.location.href = inbox + '/send#t=' + key + '&d=' + encodeURIComponent(payload); }
+// Preferred: a form post (no length limit). If the site's security rules block it, use the address.
+document.addEventListener('securitypolicyviolation', viaAddress, { once: true });
+try {
+  var f = document.createElement('form');
+  f.method = 'POST'; f.action = inbox + '/send'; f.acceptCharset = 'UTF-8'; f.style.display = 'none';
+  [['t', key], ['d', payload]].forEach(function (p) {
+    var i = document.createElement('textarea'); i.name = p[0]; i.value = p[1]; f.appendChild(i);
+  });
+  document.body.appendChild(f);
+  HTMLFormElement.prototype.submit.call(f);
+} catch (e) { viaAddress(); }
+completion('Sending to Speed Reader');`;
 }

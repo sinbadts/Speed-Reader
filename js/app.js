@@ -7,9 +7,10 @@ import { renderStats } from './stats.js';
 import { buildQuiz } from './quiz.js';
 import { exportBackup, importBackup } from './backup.js';
 import { h, toast, modal, getSettings, saveSettings, applyTheme } from './ui.js';
-import { SHORTCUT_SCRIPT, oneTapScript } from './shortcut-script.js';
+import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js';
+import { inboxConfig, connectInbox, disconnectInbox, collectInbox } from './inbox.js';
 
-export const APP_VERSION = '1.0.4';
+export const APP_VERSION = '1.1.0';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -73,6 +74,13 @@ async function saveDoc({ title, text, source = '', chapters = null }, { reuseExi
 }
 
 // Text from the Shortcut looks like: title, URL, blank line, article.
+// True when a shared item has no article text, only its link (e.g. the page hadn't finished loading).
+function onlyLink(parsed) {
+  const body = (parsed.text || '').trim();
+  return !body || /^https?:\/\/\S+$/.test(body) || countWords(body) < 15;
+}
+const ONLY_LINK_MSG = 'Only the link came through, not the article text. Wait until the article has fully loaded in Safari, then share again.';
+
 function parsePasted(raw) {
   const text = raw.replace(/\r\n?/g, '\n').trim();
   const lines = text.split('\n');
@@ -395,6 +403,9 @@ async function renderSettings() {
       h('label', { class: 'btn' }, 'Restore from backup…', fileIn)),
     h('p', { class: 'muted small' }, 'Restoring adds what is missing and never deletes anything.')));
 
+  // Safari inbox
+  page.append(await inboxCard());
+
   let persisted = false;
   try { persisted = navigator.storage && (await navigator.storage.persisted()); } catch (_) { /* ignore */ }
   page.append(h('p', { class: 'muted small center' },
@@ -420,7 +431,8 @@ function renderHelp() {
     try { await navigator.clipboard.writeText(oneTap); toast('One-tap script copied.'); }
     catch (_) { toast('Could not copy. Select the script text below and copy it.'); }
   } }, 'Copy the one-tap script');
-  page.append(h('section', { class: 'card' }, h('h2', {}, 'One tap from Safari (recommended)'),
+  page.append(h('section', { class: 'card' }, h('h2', {}, 'Alternative: read shared articles in a Safari tab'),
+    h('p', { class: 'small' }, h('strong', {}, 'Recommended instead: '), 'set up the Safari inbox in ', h('a', { href: '#/settings' }, 'Settings'), ' so shared articles open in this home-screen app with your settings. Use the steps below only if you prefer reading in Safari.'),
     h('p', { class: 'small' }, 'Share an article from Safari and Speed Reader opens in a Safari tab with the article loaded and ready to read. Works for sites you are logged in to, like the NYT.'),
     h('p', { class: 'small' }, h('strong', {}, 'If you already made the "Send to Speed Reader" shortcut, change it like this:')),
     h('ol', {},
@@ -479,7 +491,9 @@ async function importFromHash() {
   history.replaceState(null, '', location.pathname + '#/');
   if (!raw.trim()) { toast('Nothing came through from Safari. Try sharing again.'); route(); return; }
   try {
-    const id = await saveDoc(parsePasted(raw), { reuseExisting: true });
+    const parsed = parsePasted(raw);
+    if (onlyLink(parsed)) throw new Error(ONLY_LINK_MSG);
+    const id = await saveDoc(parsed, { reuseExisting: true });
     if (id) history.replaceState(null, '', `${location.pathname}#/read/${id}`);
   } catch (e) {
     toast('Could not open that article: ' + e.message, { ms: 6000 });
@@ -502,6 +516,85 @@ async function handleIncoming() {
   return true;
 }
 
+// ---------- Safari inbox ----------
+async function checkInbox() {
+  const ids = await collectInbox(async (text) => {
+    const parsed = parsePasted(text);
+    if (onlyLink(parsed)) { toast(ONLY_LINK_MSG, { ms: 8000 }); return null; }
+    try { return await saveDoc(parsed, { reuseExisting: true }); }
+    catch (e) { console.warn('Skipped an empty article', e); return null; }
+  });
+  if (!ids.length) return 0;
+  toast(ids.length === 1 ? 'Article from Safari is ready.' : `${ids.length} articles from Safari are ready.`);
+  navigate(`#/read/${ids[ids.length - 1]}`);
+  return ids.length;
+}
+
+async function copyText(text, okMsg) {
+  try { await navigator.clipboard.writeText(text); toast(okMsg); return true; }
+  catch (_) { toast('Could not copy automatically. Select the text and copy it.'); return false; }
+}
+
+async function inboxCard() {
+  const cfg = await inboxConfig();
+  const card = h('section', { class: 'card', id: 'inbox' }, h('h2', {}, 'Safari inbox'));
+  const status = h('p', { class: 'small' });
+  const setStatus = (ok, text) => { status.replaceChildren(h('strong', {}, ok ? '✓ ' : ''), text); };
+  if (cfg.connected) setStatus(true, `Connected to ${cfg.url.replace(/^https:\/\//, '')}`);
+  else setStatus(false, 'Not set up yet. Sharing from Safari then lands right here in the home-screen app, using your settings.');
+  card.append(status);
+
+  const urlIn = h('input', { type: 'url', class: 'input', placeholder: 'https://speed-reader-inbox.yourname.workers.dev', autocapitalize: 'off', value: cfg.url });
+  const connectBtn = h('button', { class: 'btn primary' }, cfg.connected ? 'Reconnect' : 'Connect');
+  connectBtn.addEventListener('click', async () => {
+    connectBtn.disabled = true; connectBtn.textContent = 'Connecting…';
+    try {
+      const url = await connectInbox(urlIn.value);
+      toast('Inbox connected.');
+      route();
+      return url;
+    } catch (e) {
+      modal({ title: 'Could not connect', body: e.message });
+    } finally { connectBtn.disabled = false; connectBtn.textContent = 'Connect'; }
+  });
+
+  const copyCode = h('button', { class: 'btn', onclick: async () => {
+    try {
+      const code = await (await fetch('./worker/inbox-worker.js', { cache: 'no-store' })).text();
+      copyText(code, 'Inbox code copied. Paste it in Cloudflare.');
+    } catch (_) { toast('Could not load the code. Are you online?'); }
+  } }, 'Copy inbox code');
+
+  if (!cfg.connected) {
+    card.append(
+      h('p', { class: 'small' }, h('strong', {}, 'One-time setup, about 15 minutes. '), 'You can do it all on this iPhone in Safari. A computer is easier for step 5.'),
+      h('ol', { class: 'small steps' },
+        h('li', {}, 'In Safari, go to dash.cloudflare.com and sign up (free, email and password). Confirm the email they send you.'),
+        h('li', {}, 'Tap Workers & Pages (in the ☰ menu on a phone) → Create application → Start with Hello World → Get started. Name it speed-reader-inbox and tap Deploy. If it asks you to pick a workers.dev subdomain first, any name is fine.'),
+        h('li', {}, 'In the ☰ menu, open Storage & Databases → Workers KV → Create instance. Name it speed-reader-inbox and tap Create.'),
+        h('li', {}, 'Go back to Workers & Pages → speed-reader-inbox → Bindings → Add binding → KV namespace. Type INBOX as the Variable name, choose speed-reader-inbox, and tap Add binding.'),
+        h('li', {}, 'Come back to this screen and tap "Copy inbox code" below. In Cloudflare, open speed-reader-inbox → Edit code. Tap in the code, select all, paste, and tap Deploy.'),
+        h('li', {}, 'Copy the worker\'s address (it ends in .workers.dev, shown on the worker\'s page) and paste it in the box below. Tap Connect.')),
+      copyCode, urlIn, connectBtn);
+  } else {
+    const script = inboxScript(cfg.url, cfg.token);
+    card.append(
+      h('p', { class: 'small' }, h('strong', {}, 'Last step: update the Shortcut.')),
+      h('ol', { class: 'small steps' },
+        h('li', {}, 'Tap "Copy Shortcut script" below.'),
+        h('li', {}, 'In Shortcuts, touch and hold "Send to Speed Reader" → Edit. Tap in the JavaScript box, select all, and paste. Remove any other actions below it.'),
+        h('li', {}, 'To use it: in Safari, Share → Send to Speed Reader. A ✓ page appears for a moment. Then open Speed Reader from the home screen and the article opens by itself.')),
+      h('div', { class: 'row wrap' },
+        h('button', { class: 'btn primary', onclick: () => copyText(script, 'Shortcut script copied.') }, 'Copy Shortcut script'),
+        h('button', { class: 'btn', onclick: async () => { toast('Checking…'); if (!(await checkInbox())) toast('The inbox is empty.'); } }, 'Check inbox now')),
+      h('details', { class: 'small' }, h('summary', {}, 'Change or disconnect'),
+        h('p', { class: 'muted' }, 'The script contains this phone\'s private key, so don\'t share it. Articles wait in the inbox for up to a week, and the app deletes each one from the inbox as soon as it saves it.'),
+        urlIn, connectBtn, copyCode,
+        h('button', { class: 'btn danger', onclick: async () => { await disconnectInbox(); toast('Inbox disconnected.'); route(); } }, 'Disconnect')));
+  }
+  return card;
+}
+
 // ---------- Offline support and updates ----------
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
@@ -516,8 +609,9 @@ function registerServiceWorker() {
     });
   }).catch((e) => console.warn('Service worker failed', e));
   let reloaded = false;
+  const hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (reloaded) return;
+    if (reloaded || !hadController) return; // first install: nothing to reload
     reloaded = true;
     location.reload();
   });
@@ -529,4 +623,8 @@ function registerServiceWorker() {
   registerServiceWorker();
   await handleIncoming();
   route();
+  // Pick up articles shared from Safari, now and whenever the app comes back to the front.
+  checkInbox();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkInbox(); });
+  window.addEventListener('online', checkInbox);
 })();

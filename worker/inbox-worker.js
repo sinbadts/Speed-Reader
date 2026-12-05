@@ -1,0 +1,179 @@
+// Speed Reader inbox — a tiny private mailbox on Cloudflare (free plan).
+//
+// The Safari Shortcut sends an article here; the Speed Reader app picks it up
+// the next time you open it, then deletes it from here.
+//
+// Setup: paste this whole file into a Cloudflare Worker and bind a KV namespace
+// with the variable name INBOX. No passwords or keys live in this file: the app
+// creates a secret token, and the first token the app connects with is the only
+// one this inbox will accept from then on.
+//
+// Endpoints
+//   POST   /send  (form: t, d)       what the Shortcut sends; shows a ✓ page
+//   GET    /send#t=TOKEN&d=ARTICLE   fallback page for sites that block form posts
+//   POST   /api/connect              claim / check the token
+//   GET    /api/items                list waiting articles
+//   POST   /api/items                add an article (body = text)
+//   DELETE /api/items/ID             remove an article after the app saved it
+
+const MAX_ITEMS = 30;
+const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // unread articles are dropped after a week
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+  'Access-Control-Max-Age': '86400',
+};
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...CORS },
+  });
+}
+
+function sameSecret(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function bearer(request) {
+  const auth = request.headers.get('Authorization') || '';
+  return auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+}
+
+async function checkToken(token, env, { allowClaim = false } = {}) {
+  if (!/^[A-Za-z0-9_-]{24,128}$/.test(token)) return { ok: false, reason: 'missing or malformed token' };
+  const stored = env.INBOX_TOKEN || (await env.INBOX.get('token'));
+  if (!stored) {
+    if (!allowClaim) return { ok: false, reason: 'inbox not connected yet' };
+    await env.INBOX.put('token', token);
+    return { ok: true, claimed: true };
+  }
+  return sameSecret(token, stored) ? { ok: true } : { ok: false, reason: 'wrong token' };
+}
+
+async function loadItems(env) {
+  const raw = await env.INBOX.get('items');
+  let items = [];
+  try { items = raw ? JSON.parse(raw) : []; } catch (_) { items = []; }
+  const cutoff = Date.now() - MAX_AGE_MS;
+  return items.filter((it) => it && it.at > cutoff);
+}
+
+async function addItem(env, text) {
+  const items = await loadItems(env);
+  const item = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), at: Date.now(), text };
+  items.push(item);
+  await env.INBOX.put('items', JSON.stringify(items.slice(-MAX_ITEMS)));
+  return item;
+}
+
+function resultPage(ok, detail) {
+  const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Send to Speed Reader</title>
+<style>body{font:19px/1.45 -apple-system,system-ui,sans-serif;background:#111;color:#f2f2f2;display:flex;min-height:90vh;align-items:center;justify-content:center;text-align:center;padding:24px}.big{font-size:64px}.muted{color:#a0a0a6;font-size:16px}</style>
+</head><body><div><div class="big">${ok ? '✓' : '⚠️'}</div><h1 style="font-size:24px">${ok ? 'Sent to Speed Reader' : 'Not sent'}</h1>
+<p class="muted">${detail}</p></div>
+${ok ? '<script>setTimeout(function(){history.back()},2500)</script>' : ''}</body></html>`;
+  return new Response(html, { status: ok ? 200 : 400, headers: { 'Content-Type': 'text/html;charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
+}
+
+const SEND_PAGE = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Send to Speed Reader</title>
+<style>
+  body { font: 19px/1.45 -apple-system, system-ui, sans-serif; background: #111; color: #f2f2f2;
+         display: flex; min-height: 90vh; align-items: center; justify-content: center; text-align: center; padding: 24px; }
+  .big { font-size: 64px; margin-bottom: 8px; }
+  .muted { color: #a0a0a6; font-size: 16px; }
+</style></head>
+<body><div>
+  <div class="big" id="icon">…</div>
+  <h1 id="msg" style="font-size:24px">Sending…</h1>
+  <p class="muted" id="sub"></p>
+</div>
+<script>
+(async function () {
+  var icon = document.getElementById('icon'), msg = document.getElementById('msg'), sub = document.getElementById('sub');
+  function show(i, m, s) { icon.textContent = i; msg.textContent = m; sub.textContent = s || ''; }
+  var params = new URLSearchParams(location.hash.slice(1));
+  var token = params.get('t'), data = params.get('d');
+  history.replaceState(null, '', location.pathname); // keep the article out of history
+  if (!token || !data) { show('⚠️', 'Nothing to send', 'Run the shortcut from an article in Safari.'); return; }
+  try {
+    var res = await fetch('/api/items', { method: 'POST', headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'text/plain;charset=utf-8' }, body: data });
+    if (res.ok) {
+      show('✓', 'Sent to Speed Reader', 'Open Speed Reader from your home screen. The article opens by itself. You can close this tab.');
+      setTimeout(function () { history.back(); }, 2500);
+    } else {
+      var j = {}; try { j = await res.json(); } catch (e) {}
+      show('⚠️', 'Not sent', (j.error || ('Error ' + res.status)) + '. In Speed Reader, open Settings → Safari inbox and copy the script again.');
+    }
+  } catch (e) {
+    show('⚠️', 'Not sent', 'No internet connection? Try again.');
+  }
+})();
+</script></body></html>`;
+
+export default {
+  async fetch(request, env) {
+    if (!env.INBOX) return json({ error: 'KV namespace not bound: add a KV binding named INBOX' }, 500);
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/\/+$/, '') || '/';
+
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+
+    if (request.method === 'GET' && (path === '/send' || path === '/')) {
+      return new Response(SEND_PAGE, {
+        headers: { 'Content-Type': 'text/html;charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' },
+      });
+    }
+
+    // The Shortcut's form post (preferred: no length limit, nothing in the address).
+    if (request.method === 'POST' && path === '/send') {
+      let form;
+      try { form = await request.formData(); } catch (_) { return resultPage(false, 'The article did not come through. Try again.'); }
+      const auth = await checkToken(String(form.get('t') || ''), env);
+      if (!auth.ok) return resultPage(false, 'This shortcut has an old key. In Speed Reader, open Settings → Safari inbox and copy the Shortcut script again.');
+      const text = String(form.get('d') || '');
+      if (!text.trim()) return resultPage(false, 'No article text was found on that page.');
+      if (text.length > 5_000_000) return resultPage(false, 'That article is too large.');
+      await addItem(env, text);
+      return resultPage(true, 'Open Speed Reader from your home screen and the article opens by itself. You can close this tab.');
+    }
+
+    if (path === '/api/connect' && request.method === 'POST') {
+      const auth = await checkToken(bearer(request), env, { allowClaim: true });
+      return auth.ok ? json({ ok: true, claimed: !!auth.claimed }) : json({ error: auth.reason }, 401);
+    }
+
+    if (path === '/api/items' || path.startsWith('/api/items/')) {
+      const auth = await checkToken(bearer(request), env);
+      if (!auth.ok) return json({ error: auth.reason }, 401);
+
+      if (request.method === 'GET' && path === '/api/items') {
+        return json({ items: await loadItems(env) });
+      }
+      if (request.method === 'POST' && path === '/api/items') {
+        const text = await request.text();
+        if (!text.trim()) return json({ error: 'empty article' }, 400);
+        if (text.length > 5_000_000) return json({ error: 'article too large' }, 413);
+        const item = await addItem(env, text);
+        return json({ ok: true, id: item.id });
+      }
+      if (request.method === 'DELETE' && path.startsWith('/api/items/')) {
+        const id = decodeURIComponent(path.slice('/api/items/'.length));
+        const items = await loadItems(env);
+        const left = items.filter((it) => it.id !== id);
+        if (left.length !== items.length) await env.INBOX.put('items', JSON.stringify(left));
+        return json({ ok: true });
+      }
+    }
+    return json({ error: 'not found' }, 404);
+  },
+};
