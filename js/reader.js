@@ -3,7 +3,7 @@ import { db, uid } from './db.js';
 import { tokenize, sentenceStart, formatDuration, docKind } from './text.js';
 import { chosenModel, modelInfo, estimateSummaryCost, summarize, money } from './ai.js';
 import { Pacer, splitForDisplay } from './rsvp.js';
-import { h, modal, toast, getSettings, saveSettings, getPaces } from './ui.js';
+import { h, modal, toast, getSettings, saveSettings, getPaces, READ_FONTS, readFontStack } from './ui.js';
 
 export async function renderReader(root, docId, mode, navigate) {
   const doc = await db.get('docs', docId);
@@ -97,12 +97,21 @@ export async function renderReader(root, docId, mode, navigate) {
     });
     return h('label', { class: 'mark-toggle small' }, input, h('span', {}, 'Bold'));
   })();
-  const boldRow = h('div', { class: 'size-row marks-row' }, boldToggle);
+  const fontSel = h('select', { class: 'input font-select', 'aria-label': 'Font' }, READ_FONTS.map(([k, label]) => h('option', { value: k }, label)));
+  fontSel.value = settings.readFont || 'georgia';
+  fontSel.addEventListener('change', () => {
+    settings.readFont = fontSel.value; applyMarks(); saveSettings({ readFont: fontSel.value });
+    anchorCache = { key: '', x: 0 };
+    if (mode === 'rsvp') fitRsvpSize(); else recenterGuide();
+    pacer.show();
+  });
+  const boldRow = h('div', { class: 'size-row marks-row' }, fontSel, boldToggle);
   const marksRow = h('div', { class: 'size-row marks-row' }, markToggle('Red letter', 'rsvpRed'), markToggle('Guide marks', 'rsvpTicks'), centerToggle);
   function applyMarks() {
     stage.classList.toggle('no-red', settings.rsvpRed === false);
     stage.classList.toggle('no-ticks', settings.rsvpTicks === false);
     stage.classList.toggle('bold', !!settings.boldText);
+    stage.style.setProperty('--read-font', readFontStack(settings.readFont));
   }
   applyMarks();
   const sizePanel = h('div', { class: 'size-panel', hidden: true },

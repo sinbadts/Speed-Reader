@@ -108,7 +108,7 @@ body.reading { padding-bottom: 0; }
 .rsvp { position: relative; padding: 0 8px; }
 .word {
   display: grid; grid-template-columns: minmax(0,35fr) auto minmax(0,65fr); /* red letter 35% across; keep in step with ANCHOR in reader.js */ align-items: baseline; white-space: pre;
-  font-family: Georgia, "Iowan Old Style", "Times New Roman", serif; font-size: 44px; line-height: 1.3; padding: 18px 0;
+  font-family: var(--read-font, Georgia, "Iowan Old Style", "Times New Roman", serif); font-size: 44px; line-height: 1.3; padding: 18px 0;
   overflow: hidden;
 }
 .w-left { text-align: right; overflow: visible; }
@@ -125,7 +125,7 @@ body.reading { padding-bottom: 0; }
 
 .guide-text {
   position: absolute; inset: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
-  padding: 0 max(20px, calc(50% - var(--gw, 100%) / 2)); font-family: Georgia, "Iowan Old Style", serif; font-size: 20px; line-height: 1.65;
+  padding: 0 max(20px, calc(50% - var(--gw, 100%) / 2)); font-family: var(--read-font, Georgia, "Iowan Old Style", serif); font-size: 20px; line-height: 1.65;
 }
 .guide-text p { margin: 0 0 1em; }
 /* Room above and below so the first and last lines can sit at the reading line. */
@@ -309,3 +309,4 @@ html, body, button, select, input, a, label, .stage { touch-action: manipulation
 body:has(.resume-bar) { padding-bottom: calc(124px + env(safe-area-inset-bottom)); }
 .panel-settings { margin-top: 12px; display: block; text-align: center; text-decoration: none; }
 .stage.bold .word, .stage.bold .guide-text { font-weight: 700; }
+.font-select { flex: 1; min-width: 0; }

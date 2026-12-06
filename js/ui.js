@@ -64,6 +64,7 @@ export const DEFAULT_SETTINGS = {
   chapterCheck: false, // books: pause at each chapter end and offer a check
   pausePage: false, // RSVP: show the page around your place while paused
   rsvpCenter: false, // RSVP: fixed red letter placed so a typical flash is centered (else 35%)
+  readFont: 'georgia', // reading font (see READ_FONTS)
   boldText: false, // bold reading text in RSVP and Guide
   rsvpRed: true, // RSVP: color the focus letter
   rsvpTicks: true, // RSVP: small guide marks above and below it
@@ -116,3 +117,15 @@ export function applyTheme(s) {
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.content = { dark: '#111111', light: '#ffffff', sepia: '#f4ecd8' }[s.theme] || '#111111';
 }
+
+// Reading fonts: all built into iPhone, iPad and Mac, so nothing is downloaded.
+export const READ_FONTS = [
+  ['georgia', 'Georgia', 'Georgia, "Iowan Old Style", "Times New Roman", serif'],
+  ['iowan', 'Iowan (book)', '"Iowan Old Style", Palatino, Georgia, serif'],
+  ['newyork', 'New York', 'ui-serif, "New York", Georgia, serif'],
+  ['sf', 'San Francisco (plain)', '-apple-system, system-ui, "Segoe UI", Roboto, sans-serif'],
+  ['rounded', 'Rounded', 'ui-rounded, "SF Pro Rounded", system-ui, sans-serif'],
+  ['avenir', 'Avenir', '"Avenir Next", Avenir, "Segoe UI", sans-serif'],
+  ['verdana', 'Verdana (wide)', 'Verdana, Tahoma, sans-serif'],
+];
+export function readFontStack(key) { return (READ_FONTS.find(([k]) => k === key) || READ_FONTS[0])[2]; }
