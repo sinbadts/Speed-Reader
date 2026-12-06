@@ -12,7 +12,7 @@ import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js
 import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.13.1';
+export const APP_VERSION = '1.13.3';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -707,7 +707,6 @@ async function renderSettings(params = new URLSearchParams()) {
     check('RSVP: red focus letter', 'rsvpRed'),
     check('RSVP: guide marks above and below the red letter', 'rsvpTicks'),
     check('Offer a comprehension check when I finish', 'quizAfterFinish'),
-    check('Look Up diagnostics (temporary: shows touch events at the top of the reader)', 'lookupDebug'),
     check('In books, pause at the end of each chapter and offer a check', 'chapterCheck')));
   page.append(h('section', { class: 'card' }, h('h2', {}, 'Look'),
     num('RSVP word size', 'fontSize', 24, 96, 2, ' px'),
