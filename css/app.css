@@ -277,7 +277,7 @@ details .btn { margin: 4px 6px 4px 0; }
 /* RSVP paused: page view */
 .guide-text.peek { z-index: 2; background: var(--bg); }
 /* While paused, page text can be selected (press and hold a word → Look Up), in RSVP and Guide. */
-.reader:not(.playing) .guide-text, .reader:not(.playing) .guide-text span { user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; }
+.reader:not(.playing) .stage, .reader:not(.playing) .guide-text, .reader:not(.playing) .guide-text span { user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; }
 .progress-label .chapter-name { opacity: .8; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .progress-label > div:first-child { white-space: normal; line-height: 1.3; }
 
