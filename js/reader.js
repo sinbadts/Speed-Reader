@@ -3,7 +3,7 @@ import { db, uid } from './db.js';
 import { tokenize, sentenceStart, formatDuration, docKind } from './text.js';
 import { chosenModel, modelInfo, estimateSummaryCost, summarize, money } from './ai.js';
 import { Pacer, splitForDisplay } from './rsvp.js';
-import { h, modal, toast, getSettings, saveSettings, getPaces } from './ui.js';
+import { h, modal, toast, getSettings, saveSettings, getPaces, READ_FONTS, readFontStack } from './ui.js';
 
 export async function renderReader(root, docId, mode, navigate) {
   const doc = await db.get('docs', docId);
@@ -86,10 +86,32 @@ export async function renderReader(root, docId, mode, navigate) {
     input.addEventListener('change', () => { settings.rsvpCenter = input.checked; saveSettings({ rsvpCenter: input.checked }); pacer.show(); });
     return h('label', { class: 'mark-toggle small' }, input, h('span', {}, 'Center words'));
   })();
+  const boldToggle = (() => {
+    const input = h('input', { type: 'checkbox' });
+    input.checked = !!settings.boldText;
+    input.addEventListener('change', () => {
+      settings.boldText = input.checked; applyMarks(); saveSettings({ boldText: input.checked });
+      anchorCache = { key: '', x: 0 }; // bold words are wider
+      if (mode === 'rsvp') fitRsvpSize();
+      pacer.show();
+    });
+    return h('label', { class: 'mark-toggle small' }, input, h('span', {}, 'Bold'));
+  })();
+  const fontSel = h('select', { class: 'input font-select', 'aria-label': 'Font' }, READ_FONTS.map(([k, label]) => h('option', { value: k }, label)));
+  fontSel.value = settings.readFont || 'georgia';
+  fontSel.addEventListener('change', () => {
+    settings.readFont = fontSel.value; applyMarks(); saveSettings({ readFont: fontSel.value });
+    anchorCache = { key: '', x: 0 };
+    if (mode === 'rsvp') fitRsvpSize(); else recenterGuide();
+    pacer.show();
+  });
+  const boldRow = h('div', { class: 'size-row marks-row' }, fontSel, boldToggle);
   const marksRow = h('div', { class: 'size-row marks-row' }, markToggle('Red letter', 'rsvpRed'), markToggle('Guide marks', 'rsvpTicks'), centerToggle);
   function applyMarks() {
     stage.classList.toggle('no-red', settings.rsvpRed === false);
     stage.classList.toggle('no-ticks', settings.rsvpTicks === false);
+    stage.classList.toggle('bold', !!settings.boldText);
+    stage.style.setProperty('--read-font', readFontStack(settings.readFont));
   }
   applyMarks();
   const sizePanel = h('div', { class: 'size-panel', hidden: true },
@@ -99,6 +121,7 @@ export async function renderReader(root, docId, mode, navigate) {
       h('button', { class: 'btn small', onclick: () => { sizePanel.hidden = true; } }, 'Done')),
     widthRow,
     marksRow,
+    boldRow,
     sizeNote);
 
   const top = h('header', { class: 'reader-top' },
@@ -227,7 +250,7 @@ export async function renderReader(root, docId, mode, navigate) {
   const ANCHOR = 0.35;
   const ticks = [h('div', { class: 'tick top' }), h('div', { class: 'tick bottom' })];
   let rsvpSize = settings.fontSize;
-  function fontAt(px) { return `${px}px ${getComputedStyle(wordBox).fontFamily}`; }
+  function fontAt(px) { return `${settings.boldText ? 'bold ' : ''}${px}px ${getComputedStyle(wordBox).fontFamily}`; }
   function fitRsvpSize() {
     rsvpSize = settings.fontSize;
     wordBox.style.fontSize = rsvpSize + 'px';

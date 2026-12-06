@@ -7,12 +7,12 @@ import { renderStats } from './stats.js';
 import { buildQuiz } from './quiz.js';
 import { MODELS, DEFAULT_MODEL, MAX_WORDS, modelInfo, chosenModel, questionCount, estimateCost, money, makeQuestions, gradeAnswers, testSetup } from './ai.js';
 import { exportBackup, importBackup } from './backup.js';
-import { h, toast, modal, getSettings, saveSettings, applyTheme, getPaces } from './ui.js';
+import { h, toast, modal, getSettings, saveSettings, applyTheme, getPaces, READ_FONTS } from './ui.js';
 import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js';
 import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.10.2';
+export const APP_VERSION = '1.11.0';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -697,6 +697,13 @@ async function renderSettings(params = new URLSearchParams()) {
     check('Smart pauses (longer on punctuation, long words, new paragraphs)', 'smartPauses'),
     check('RSVP: when paused, show the whole page with your place highlighted (tap a word to move there; play returns to RSVP)', 'pausePage'),
     check('RSVP: center the words (the red letter stays in one spot, placed so a typical flash for your words-at-a-time setting sits in the middle)', 'rsvpCenter'),
+    (() => {
+      const sel = h('select', { class: 'input' }, READ_FONTS.map(([k, label]) => h('option', { value: k }, label)));
+      sel.value = s.readFont || 'georgia';
+      sel.addEventListener('change', () => saveSettings({ readFont: sel.value }));
+      return h('label', { class: 'setting' }, h('span', {}, 'Reading font'), sel);
+    })(),
+    check('Bold reading text (RSVP and Guide)', 'boldText'),
     check('RSVP: red focus letter', 'rsvpRed'),
     check('RSVP: guide marks above and below the red letter', 'rsvpTicks'),
     check('Offer a comprehension check when I finish', 'quizAfterFinish'),
