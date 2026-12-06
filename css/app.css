@@ -309,4 +309,5 @@ html, body, button, select, input, a, label, .stage { touch-action: manipulation
 body:has(.resume-bar) { padding-bottom: calc(124px + env(safe-area-inset-bottom)); }
 .panel-settings { margin-bottom: 12px; display: block; text-align: center; text-decoration: none; }
 .stage.bold .word, .stage.bold .guide-text { font-weight: 700; }
+.stage.bold .guide-text.peek { font-weight: 400; }
 .font-select { flex: 1; min-width: 0; }

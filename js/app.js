@@ -12,7 +12,7 @@ import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js
 import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.11.2';
+export const APP_VERSION = '1.11.3';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -1068,9 +1068,11 @@ async function checkForUpdate() {
       sw.addEventListener('statechange', () => { if (['installed', 'redundant', 'activated'].includes(sw.state)) res(); });
     }), timeout(15000)]);
   }
+  if (sw.state === 'redundant' && !swReg.waiting) return 'failed';
   return swReg.waiting ? 'ready' : swReg.installing ? 'downloading' : 'current';
 }
 function updateMessage(r) {
+  if (r === 'failed') return 'The update did not download. Pull again to retry';
   return r === 'ready' ? 'Update ready: tap Update below'
     : r === 'downloading' ? 'Downloading the update… Update will appear when it is done'
       : r === 'offline' ? 'Offline: could not check'
