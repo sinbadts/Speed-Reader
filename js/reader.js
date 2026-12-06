@@ -513,7 +513,7 @@ export async function renderReader(root, docId, mode, navigate) {
   function showPeek() {
     const g = pacer.groupAt(pacer.index);
     if (!peeking) {
-      guideBox.style.fontSize = (settings.pageFontSize || 16) + 'px';
+      guideBox.style.fontSize = (mode === 'guide' ? settings.guideFontSize : (settings.pageFontSize || 16)) + 'px';
       guideBox.style.setProperty('--gw', (settings.guideWidth || 100) + '%');
       guideBox.classList.add('peek');
       stage.append(guideBox, pageNav);
@@ -529,12 +529,14 @@ export async function renderReader(root, docId, mode, navigate) {
     pageStart = null;
     guideRange = [0, -1]; // Guide mode draws its own word-by-word page
     guideBox.classList.remove('peek');
-    guideBox.remove();
     pageNav.remove();
+    if (mode === 'guide') { if (pacer && !pacer.destroyed) showGuide(pacer.groupAt(pacer.index)); return; }
+    guideBox.remove();
   }
 
   function updateContext() {
-    if (mode !== 'rsvp') { hidePeek(); return; }
+    // Guide mode, paused: the same fixed plain-text page (so Look Up works), at the Guide text size.
+    if (mode !== 'rsvp') { if (pacer.playing) hidePeek(); else showPeek(); return; }
     if (pacer.playing) { context.hidden = true; hidePeek(); return; }
     if (settings.pausePage) { context.hidden = true; showPeek(); return; }
     hidePeek();
@@ -596,7 +598,7 @@ export async function renderReader(root, docId, mode, navigate) {
     pacer = new Pacer({
       words, paraEnd, index, settings: modeSettings,
       onShow: (g) => {
-        if (mode === 'rsvp') showRsvp(g); else showGuide(g);
+        if (mode === 'rsvp') showRsvp(g); else if (!peeking) showGuide(g);
         if (pacer) updateProgress();
         if (pacer && pacer.playing) watchChapterEnd(g.start);
         lastShown = g.start;
@@ -673,7 +675,7 @@ export async function renderReader(root, docId, mode, navigate) {
     buildStage();
     makePacer(i);
     if (!sizePanel.hidden) syncSize();
-    if (was) pacer.play();
+    if (was) pacer.play(); else updateContext();
   });
 
   // A word selected for Look Up: the next tap only clears the selection (the tap itself
@@ -687,7 +689,7 @@ export async function renderReader(root, docId, mode, navigate) {
     if (hadSelection) { hadSelection = false; window.getSelection().removeAllRanges(); return; }
     const span = e.target.closest && e.target.closest('.guide-text span[data-i]');
     if (mode === 'guide' && span && !pacer.playing) { pacer.seek(Number(span.dataset.i)); return; }
-    if (mode === 'rsvp' && peeking && !pacer.playing && e.target.closest && e.target.closest('.guide-text.peek')) {
+    if (peeking && !pacer.playing && e.target.closest && e.target.closest('.guide-text.peek')) {
       const i = wordAtPoint(e.clientX, e.clientY);
       if (i !== null) { pacer.seek(i); updateContext(); }
       return;
@@ -767,7 +769,7 @@ export async function renderReader(root, docId, mode, navigate) {
     } else {
       settings.guideFontSize = v;
       guideBox.style.fontSize = v + 'px';
-      recenterGuide();
+      if (peeking) { const at = pacer.groupAt(pacer.index).start; renderPage(pageStart); if (at >= pageStart && at > pageEnd) pageStartFor(at); markPeek(); } else recenterGuide();
     }
     showSizeValue();
     clearTimeout(sizeSaveTimer);
