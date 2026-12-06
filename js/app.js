@@ -12,7 +12,7 @@ import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js
 import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.10.1';
+export const APP_VERSION = '1.10.2';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -50,10 +50,24 @@ async function drawRoute() {
       case 'quiz': await renderQuiz(parts[1], params); break;
       default: await renderLibrary();
     }
+    if (!['read', 'guide', 'quiz'].includes(parts[0])) await addResumeBar();
   } catch (e) {
     console.error(e);
     view.append(h('div', { class: 'page' }, h('p', { class: 'error' }, 'Something went wrong: ' + e.message)));
   }
+}
+
+// A "Continue" button above the tab bar, back to whatever was being read most recently.
+async function addResumeBar() {
+  document.querySelector('.resume-bar')?.remove();
+  const docs = await db.listDocs(); // most recently read first
+  const d = docs.find((x) => x.lastReadAt && !x.finishedAt);
+  if (!d) return;
+  const total = d.wordCount || 0;
+  const pct = total ? ` · ${Math.round(((d.position || 0) / Math.max(1, total - 1)) * 100)}%` : '';
+  const bar = h('a', { class: 'resume-bar', href: `#/${d.lastMode === 'guide' ? 'guide' : 'read'}/${d.id}` },
+    h('span', { class: 'resume-play' }, '▶'), h('span', { class: 'resume-text' }, `Continue: ${d.title}`), h('span', { class: 'resume-pct' }, pct.replace(' · ', '')));
+  view.append(bar);
 }
 
 // ---------- saving new items ----------
@@ -638,7 +652,10 @@ async function renderQuiz(docId, params) {
 // ---------- Settings ----------
 async function renderSettings(params = new URLSearchParams()) {
   const s = await getSettings();
-  const page = h('div', { class: 'page' }, h('h1', {}, 'Settings'));
+  const page = h('div', { class: 'page' });
+  const backTo = params.get('back');
+  if (backTo && /^(read|guide)\/[\w-]+$/.test(backTo)) page.append(h('a', { class: 'back-link', href: `#/${backTo}` }, '‹ Back to reading'));
+  page.append(h('h1', {}, 'Settings'));
 
   const num = (label, key, min, max, step, suffix = '') => {
     const out = h('span', { class: 'value' }, `${s[key]}${suffix}`);
