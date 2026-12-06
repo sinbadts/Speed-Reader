@@ -246,6 +246,20 @@ export async function renderReader(root, docId, mode, navigate) {
     if (Math.abs(rel - target) < 2 || (smooth && lineTop === lastLineTop)) return;
     lastLineTop = lineTop;
     guideBox.scrollTo({ top: lineTop - target, behavior: smooth ? 'smooth' : 'auto' });
+    if (!smooth && !pacer?.playing) resyncScroller();
+  }
+  // iPhone: after the app scrolls the page itself, Safari's press-and-hold can use the old
+  // scroll position and select a word lines away from your finger (Look Up then fails).
+  // Briefly turning scrolling off and on makes Safari re-read the position.
+  function resyncScroller() {
+    requestAnimationFrame(() => {
+      if (!guideBox.isConnected) return;
+      const t = guideBox.scrollTop;
+      guideBox.style.overflowY = 'hidden';
+      void guideBox.offsetHeight;
+      guideBox.style.overflowY = '';
+      guideBox.scrollTop = t;
+    });
   }
 
   // ----- RSVP text size -----
@@ -447,6 +461,7 @@ export async function renderReader(root, docId, mode, navigate) {
         playBtn.textContent = playing ? '❚❚' : '▶';
         playBtn.setAttribute('aria-label', playing ? 'Pause' : 'Play');
         wrap.classList.toggle('playing', playing);
+        if (!playing) setTimeout(resyncScroller, 400);
         hint.hidden = true;
         updateContext();
         if (!playing) persist();
@@ -529,7 +544,7 @@ export async function renderReader(root, docId, mode, navigate) {
       while (lines.length > 9) lines.shift();
       log.textContent = lines.join('\n');
     };
-    const where = (e) => { const t = e.target; return t ? `${t.tagName}${t.className ? '.' + String(t.className).split(' ')[0] : ''}` : '?'; };
+    const where = (e) => { const t = e.target; return t ? `${t.tagName}${t.className ? '.' + String(t.className).split(' ')[0] : ''}${t.tagName === 'SPAN' ? ' "' + t.textContent.slice(0, 16) + '"' : ''}` : '?'; };
     for (const type of ['touchstart', 'touchend', 'touchcancel', 'pointercancel', 'contextmenu', 'click', 'dblclick']) {
       stage.addEventListener(type, (e) => add(`${type} ${where(e)}${e.defaultPrevented ? ' (prevented)' : ''}`), true);
     }
