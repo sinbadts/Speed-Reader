@@ -12,7 +12,7 @@ import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js
 import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.8.1';
+export const APP_VERSION = '1.8.2';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -115,6 +115,7 @@ async function renderLibrary() {
     db.listDocs(), getSettings(), db.getKV('lastBackupAt', 0), db.all('sessions'),
   ]);
   const page = h('div', { class: 'page' });
+  addPullToCheck(page);
   page.append(h('div', { class: 'title-row' }, h('h1', {}, 'Library'),
     h('a', { href: '#/help', class: 'chip' }, 'Help')));
 
@@ -337,6 +338,7 @@ async function addGutenbergBook(book, btn) {
 
 async function renderBooks(params) {
   const page = h('div', { class: 'page' }, h('h1', {}, 'Free books'));
+  addPullToCheck(page);
   view.append(page);
   const cfg = await inboxConfig();
   const sources = h('section', { class: 'card' }, h('h2', {}, 'Other ways to get free books'),
@@ -721,6 +723,15 @@ async function renderSettings(params = new URLSearchParams()) {
   page.append(h('p', { class: 'muted small center' },
     `Version ${APP_VERSION} · storage ${persisted ? 'protected' : 'not protected (keep backups)'} · `,
     h('a', { href: '#/help' }, 'Help')));
+  const upd = h('button', { class: 'btn small' }, 'Check for updates');
+  upd.addEventListener('click', async () => {
+    upd.disabled = true; upd.textContent = 'Checking…';
+    const r = await checkForUpdate();
+    upd.textContent = r === 'ready' ? 'Update ready: tap Update below' : r === 'offline' ? 'Offline: could not check' : `Up to date (version ${APP_VERSION})`;
+    setTimeout(() => { upd.disabled = false; upd.textContent = 'Check for updates'; }, 3000);
+  });
+  page.append(h('p', { class: 'center' }, upd),
+    h('p', { class: 'muted small center' }, 'After a change on GitHub, the new version takes about a minute to appear. You can also pull down on the Library to check.'));
   view.append(page);
 }
 
@@ -984,15 +995,19 @@ function updateInboxSteps() {
 }
 
 // ---------- Offline support and updates ----------
+let swReg = null;
+function offerUpdate(sw) {
+  toast('A new version is ready.', { action: 'Update', onAction: () => sw.postMessage('skipWaiting'), ms: 0 });
+}
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
   navigator.serviceWorker.register('./sw.js').then((reg) => {
+    swReg = reg;
+    if (reg.waiting && navigator.serviceWorker.controller) offerUpdate(reg.waiting);
     reg.addEventListener('updatefound', () => {
       const sw = reg.installing;
       sw?.addEventListener('statechange', () => {
-        if (sw.state === 'installed' && navigator.serviceWorker.controller) {
-          toast('A new version is ready.', { action: 'Update', onAction: () => sw.postMessage('skipWaiting'), ms: 0 });
-        }
+        if (sw.state === 'installed' && navigator.serviceWorker.controller) offerUpdate(sw);
       });
     });
   }).catch((e) => console.warn('Service worker failed', e));
@@ -1005,6 +1020,53 @@ function registerServiceWorker() {
   });
 }
 
+// Ask GitHub Pages whether a new version exists. Returns 'ready', 'current' or 'offline'.
+let lastCheck = 0;
+async function checkForUpdate() {
+  lastCheck = Date.now();
+  if (!swReg) return 'current';
+  if (swReg.waiting) { offerUpdate(swReg.waiting); return 'ready'; }
+  try { await swReg.update(); } catch (_) { return 'offline'; }
+  const sw = swReg.installing || swReg.waiting;
+  if (!sw) return 'current';
+  if (sw.state !== 'installed') {
+    await new Promise((res) => {
+      const done = () => { if (sw.state === 'installed' || sw.state === 'redundant' || sw.state === 'activated') res(); };
+      sw.addEventListener('statechange', done);
+      setTimeout(res, 15000);
+    });
+  }
+  return swReg.waiting ? 'ready' : 'current';
+}
+
+// Pull down at the top of the library or Books to check for a new version.
+function addPullToCheck(page) {
+  const bar = h('div', { class: 'pull-bar' });
+  page.prepend(bar);
+  let startY = null, pulled = 0, busy = false;
+  const set = (txt, px) => { bar.textContent = txt; bar.style.height = `${px}px`; };
+  page.addEventListener('touchstart', (e) => {
+    if (busy || window.scrollY > 0 || e.touches.length !== 1) { startY = null; return; }
+    startY = e.touches[0].clientY; pulled = 0;
+  }, { passive: true });
+  page.addEventListener('touchmove', (e) => {
+    if (startY == null) return;
+    pulled = Math.max(0, e.touches[0].clientY - startY);
+    if (pulled < 10) return;
+    set(pulled > 70 ? 'Release to check for updates' : 'Pull to check for updates', Math.min(48, pulled / 2));
+  }, { passive: true });
+  page.addEventListener('touchend', async () => {
+    if (startY == null) return;
+    startY = null;
+    if (pulled <= 70) { set('', 0); return; }
+    busy = true;
+    set('Checking for updates…', 36);
+    const r = await checkForUpdate();
+    set(r === 'ready' ? 'Update ready: tap Update below' : r === 'offline' ? 'Offline: could not check' : `Up to date (version ${APP_VERSION})`, 36);
+    setTimeout(() => { set('', 0); busy = false; }, 2500);
+  });
+}
+
 (async function start() {
   applyTheme(await getSettings());
   window.addEventListener('hashchange', route);
@@ -1013,6 +1075,11 @@ function registerServiceWorker() {
   route();
   // Pick up articles shared from Safari, now and whenever the app comes back to the front.
   checkInbox();
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkInbox(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    checkInbox();
+    // Coming back to the app: look for a new version, at most every 10 minutes.
+    if (Date.now() - lastCheck > 10 * 60 * 1000) checkForUpdate();
+  });
   window.addEventListener('online', checkInbox);
 })();
