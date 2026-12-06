@@ -19,8 +19,14 @@
 //   GET    /books/search?q=&topic=&page=  search Project Gutenberg (via gutendex.com)
 //   GET    /books/get/ID             download one Gutenberg book (EPUB, or text)
 //   GET    /books/catalog            the whole Gutenberg catalog (CSV, about 14 MB), for instant search on the phone
+//   POST   /ai/messages              Smart questions: passes a request on to Claude (needs the ANTHROPIC_API_KEY secret)
+//
+// Smart questions (optional): add your Claude API key as a *secret* on this worker
+// (Settings → Variables and Secrets → Add → Type: Secret, name ANTHROPIC_API_KEY).
+// The key stays here on Cloudflare. It is never in this file, in the app or on GitHub,
+// and only a request carrying your phone's private token can use it.
 
-const VERSION = 3; // 2 = free-book search and download; 3 = catalog download
+const VERSION = 4; // 2 = free-book search and download; 3 = catalog download; 4 = Smart questions
 const MAX_ITEMS = 30;
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // unread articles are dropped after a week
 
@@ -152,7 +158,32 @@ export default {
       return resultPage(true, 'Open Speed Reader from your home screen and the article opens by itself. You can close this tab.');
     }
 
-    if (path === '/api/version' && request.method === 'GET') return json({ version: VERSION });
+    if (path === '/api/version' && request.method === 'GET') return json({ version: VERSION, ai: !!env.ANTHROPIC_API_KEY });
+
+    // ----- Smart questions: a narrow relay to the Claude API, for this phone only.
+    if (path === '/ai/messages' && request.method === 'POST') {
+      const auth = await checkToken(bearer(request), env);
+      if (!auth.ok) return json({ error: auth.reason }, 401);
+      if (!env.ANTHROPIC_API_KEY) return json({ error: 'No Claude API key on the inbox yet', code: 'NO_KEY' }, 503);
+      let body;
+      try { body = await request.json(); } catch (_) { return json({ error: 'bad request' }, 400); }
+      if (typeof body.model !== 'string' || !/^[a-z0-9][a-z0-9.\-]{2,79}$/i.test(body.model)) return json({ error: 'bad model name' }, 400);
+      // Only the fields the app uses are passed on, and answers are capped in length.
+      const out = { model: body.model, max_tokens: Math.max(16, Math.min(Number(body.max_tokens) || 4000, 16000)) };
+      for (const k of ['system', 'messages', 'output_config', 'fallbacks']) if (body[k] !== undefined) out[k] = body[k];
+      const headers = {
+        'x-api-key': env.ANTHROPIC_API_KEY,
+        'anthropic-version': '2026-10-21',
+        'content-type': 'application/json',
+      };
+      const betas = Array.isArray(body.betas) ? body.betas.filter((b) => typeof b === 'string' && /^[a-z0-9-]{3,60}$/.test(b)) : [];
+      if (betas.length) headers['anthropic-beta'] = betas.join(',');
+      const res = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers, body: JSON.stringify(out) });
+      return new Response(await res.text(), {
+        status: res.status,
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...CORS },
+      });
+    }
 
     // ----- Free books (Project Gutenberg). Requires the same private key, so this
     // never becomes an open download relay for strangers.

@@ -199,6 +199,8 @@ body.reading { padding-bottom: 0; }
 .setting.check { grid-template-columns: auto 1fr; }
 .setting.check input { width: 22px; height: 22px; accent-color: var(--accent); }
 .setting select { width: auto; margin: 0; }
+.setting.stack { grid-template-columns: 1fr; }
+.setting.stack select { width: 100%; }
 .help ol, .help ul { padding-left: 22px; }
 .help li { margin-bottom: 6px; }
 .script { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px; font-size: 11px;
@@ -251,3 +253,12 @@ details .btn { margin: 4px 6px 4px 0; }
 .reader.playing .check-btn { visibility: hidden; }
 .check-btn { white-space: nowrap; }
 .back-link { display: inline-block; margin-bottom: 6px; text-decoration: none; }
+
+/* Smart questions */
+.mode-switch { gap: 8px; margin: 4px 0 12px; }
+.mode-switch .btn { flex: 1; }
+.quiz-q textarea { margin-top: 8px; width: 100%; }
+.grade { margin: 8px 0 4px; }
+.grade-2 strong { color: var(--good, #2e9d57); }
+.grade-1 strong { color: var(--warn, #c98a12); }
+.grade-0 strong { color: var(--bad, #d0453b); }
