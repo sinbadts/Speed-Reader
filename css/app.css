@@ -269,3 +269,6 @@ details .btn { margin: 4px 6px 4px 0; }
 .marks-row { gap: 18px; flex-wrap: wrap; }
 .mark-toggle { display: inline-flex; align-items: center; gap: 6px; }
 .mark-toggle input { width: 20px; height: 20px; accent-color: var(--accent); }
+
+/* Pull down to check for updates */
+.pull-bar { height: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 14px; transition: height .15s; }
