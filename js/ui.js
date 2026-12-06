@@ -64,6 +64,7 @@ export const DEFAULT_SETTINGS = {
   chapterCheck: false, // books: pause at each chapter end and offer a check
   pausePage: false, // RSVP: show the page around your place while paused
   rsvpCenter: false, // RSVP: fixed red letter placed so a typical flash is centered (else 35%)
+  boldText: false, // bold reading text in RSVP and Guide
   rsvpRed: true, // RSVP: color the focus letter
   rsvpTicks: true, // RSVP: small guide marks above and below it
   aiQuiz: false, // Smart questions (Claude) by default

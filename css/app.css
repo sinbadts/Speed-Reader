@@ -308,3 +308,4 @@ html, body, button, select, input, a, label, .stage { touch-action: manipulation
 .resume-pct { font-variant-numeric: tabular-nums; opacity: .9; }
 body:has(.resume-bar) { padding-bottom: calc(124px + env(safe-area-inset-bottom)); }
 .panel-settings { margin-top: 12px; display: block; text-align: center; text-decoration: none; }
+.stage.bold .word, .stage.bold .guide-text { font-weight: 700; }
