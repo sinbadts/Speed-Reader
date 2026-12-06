@@ -519,13 +519,18 @@ export async function renderReader(root, docId, mode, navigate) {
 
   // A word selected for Look Up: the next tap only clears the selection (the tap itself
   // clears it before 'click' fires, so remember it at pointerdown).
+  // A press and hold (Look Up) can still end in a 'click' on iOS; acting on it would move the
+  // highlight and scroll the page, which drops the selection. So a long press is never a tap.
   let hadSelection = false;
-  stage.addEventListener('pointerdown', () => {
+  let downAt = 0;
+  const hasSelection = () => {
     const sel = window.getSelection && window.getSelection();
-    hadSelection = !!(sel && !sel.isCollapsed && String(sel).trim());
-  }, true);
+    return !!(sel && !sel.isCollapsed && String(sel).trim());
+  };
+  stage.addEventListener('pointerdown', () => { hadSelection = hasSelection(); downAt = Date.now(); }, true);
   stage.addEventListener('click', (e) => {
     if (hadSelection) { hadSelection = false; window.getSelection().removeAllRanges(); return; }
+    if (!pacer.playing && (Date.now() - downAt > 450 || hasSelection())) return;
     const span = e.target.closest && e.target.closest('.guide-text span[data-i]');
     if (mode === 'guide' && span && !pacer.playing) { pacer.seek(Number(span.dataset.i)); return; }
     if (mode === 'rsvp' && peeking && span && !pacer.playing) { pacer.seek(Number(span.dataset.i)); updateContext(); return; }
