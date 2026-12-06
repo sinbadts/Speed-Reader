@@ -756,7 +756,7 @@ export async function renderReader(root, docId, mode, navigate) {
     draw();
     const settingsLink = h('a', { class: 'btn panel-settings', href: `#/settings?back=${mode === 'guide' ? 'guide' : 'read'}/${docId}` }, '⚙ Settings');
     settingsLink.addEventListener('click', () => document.querySelector('.modal-backdrop')?.remove());
-    const shown = modal({ title: doc.title, body: h('div', { class: 'panel' }, tabs.length > 1 ? h('div', { class: 'segs' }, tabBtns) : '', body, settingsLink), buttons: [{ label: 'Close', value: null }] });
+    const shown = modal({ title: doc.title, body: h('div', { class: 'panel' }, settingsLink, tabs.length > 1 ? h('div', { class: 'segs' }, tabBtns) : '', body), buttons: [{ label: 'Close', value: null }] });
     await shown;
     if (was) pacer.play();
   }
