@@ -8,9 +8,10 @@ import { buildQuiz } from './quiz.js';
 import { exportBackup, importBackup } from './backup.js';
 import { h, toast, modal, getSettings, saveSettings, applyTheme, getPaces } from './ui.js';
 import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js';
+import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.5.2';
+export const APP_VERSION = '1.6.0';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -371,14 +372,52 @@ async function renderBooks(params) {
   const setHash = () => { const p = new URLSearchParams(); if (q.value.trim()) p.set('q', q.value.trim()); if (topic) p.set('topic', topic); history.replaceState(null, '', '#/books' + (p.toString() ? '?' + p : '')); };
   const owned = new Map((await db.listDocs()).filter((d) => /^gutenberg:/.test(d.source || '')).map((d) => [d.source, d.id]));
 
+  // Saved catalog: instant title/author search on the phone.
+  const catStatus = h('span', { class: 'small muted' });
+  const catBtn = h('button', { class: 'btn small' });
+  const catCard = h('div', { class: 'catalog-bar' }, catStatus, catBtn);
+  let info = await catalogInfo();
+  function paintCatalog() {
+    if (!info) {
+      catStatus.textContent = 'Search is slow because it asks Gutenberg each time. Save the catalog (about 14 MB, once) for instant search.';
+      catBtn.textContent = 'Save catalog';
+      catBtn.classList.add('primary');
+    } else {
+      const when = new Date(info.updatedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+      catStatus.textContent = info.ageDays >= STALE_DAYS
+        ? `Saved catalog is ${info.ageDays} days old, so newer books are missing. ${info.count.toLocaleString()} books.`
+        : `Instant search: ${info.count.toLocaleString()} books saved ${when}.`;
+      catBtn.textContent = 'Update';
+      catBtn.classList.toggle('primary', info.ageDays >= STALE_DAYS);
+    }
+  }
+  paintCatalog();
+  catBtn.addEventListener('click', async () => {
+    catBtn.disabled = true;
+    try {
+      const r = await downloadCatalog((msg) => { catStatus.textContent = msg; });
+      info = await catalogInfo();
+      toast(`Catalog saved: ${r.count.toLocaleString()} books.`);
+    } catch (e) {
+      console.error(e);
+      modal({ title: 'Could not save the catalog', body: e.code === 'OLD_WORKER' ? h('div', {}, h('p', {}, e.message), updateInboxSteps()) : e.message });
+    }
+    catBtn.disabled = false;
+    paintCatalog();
+  });
+
   async function load(reset) {
     if (reset) { current = 1; list.replaceChildren(); }
-    note.textContent = q.value.trim() ? 'Searching… the catalog can take up to 30 seconds for a search.' : 'Loading…';
+    const local = !!(info && q.value.trim());
+    note.textContent = q.value.trim() && !local ? 'Searching… this can take up to 30 seconds. Save the catalog above for instant search.' : 'Loading…';
     more.hidden = true;
     try {
-      const r = await searchBooks(q.value.trim(), current, topic);
+      const r = local ? await searchCatalog(q.value.trim(), { topic, page: current }) : await searchBooks(q.value.trim(), current, topic);
       const label = (TOPICS.find(([t]) => t === topic) || [])[1];
-      note.textContent = q.value.trim() || topic ? `${r.count.toLocaleString()} books${topic ? ` in ${label}` : ''}, most popular first` : 'Most popular on Project Gutenberg';
+      const nBooks = `${r.count.toLocaleString()} book${r.count === 1 ? '' : 's'}`;
+      note.textContent = local
+        ? `${nBooks}${topic ? ` in ${label}` : ''}, best title matches first`
+        : q.value.trim() || topic ? `${nBooks}${topic ? ` in ${label}` : ''}, most popular first` : 'Most popular on Project Gutenberg';
       for (const b of r.results) {
         const have = owned.get(`gutenberg:${b.id}`);
         const btn = h('button', { class: have ? 'btn small' : 'btn small primary' }, have ? 'Open' : 'Add');
@@ -400,7 +439,7 @@ async function renderBooks(params) {
   q.addEventListener('keydown', (e) => { if (e.key === 'Enter') go.click(); });
   more.addEventListener('click', () => { current++; load(false); });
 
-  page.append(h('div', { class: 'row' }, q, go), chips, note, list, more, sources);
+  page.append(h('div', { class: 'row' }, q, go), catCard, chips, note, list, more, sources);
   load(true);
 }
 

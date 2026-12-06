@@ -245,3 +245,6 @@ details .btn { margin: 4px 6px 4px 0; }
 .chip.kind-book.on { background: var(--kind-book); border-color: var(--kind-book); color: var(--bg); }
 .chip.kind-article.on { background: var(--kind-article); border-color: var(--kind-article); color: var(--bg); }
 .lib-filter { margin: 4px 0 12px; }
+.catalog-bar { display: flex; align-items: center; gap: 10px; margin: 10px 0 2px; }
+.catalog-bar span { flex: 1; }
+.catalog-bar .btn { flex: none; }

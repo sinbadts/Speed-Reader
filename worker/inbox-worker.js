@@ -18,8 +18,9 @@
 //   GET    /api/version              which features this inbox has
 //   GET    /books/search?q=&topic=&page=  search Project Gutenberg (via gutendex.com)
 //   GET    /books/get/ID             download one Gutenberg book (EPUB, or text)
+//   GET    /books/catalog            the whole Gutenberg catalog (CSV, about 14 MB), for instant search on the phone
 
-const VERSION = 2; // 2 = adds free-book search and download
+const VERSION = 3; // 2 = free-book search and download; 3 = catalog download
 const MAX_ITEMS = 30;
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // unread articles are dropped after a week
 
@@ -159,6 +160,18 @@ export default {
       const auth = await checkToken(bearer(request), env);
       if (!auth.ok) return json({ error: auth.reason }, 401);
       const UA = { 'User-Agent': 'SpeedReaderPersonal/1.0 (one person reading on their phone)' };
+
+      if (path === '/books/catalog') {
+        // Passed straight through (no parsing here, so it stays within the free plan's CPU limit).
+        // Gutenberg updates this file weekly and asks that tools use it instead of crawling the site.
+        const res = await fetch('https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv', {
+          headers: UA, cf: { cacheTtl: 86400, cacheEverything: true },
+        });
+        if (!res.ok) return json({ error: `Project Gutenberg answered with error ${res.status}` }, 502);
+        return new Response(res.body, {
+          headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'no-store', ...CORS },
+        });
+      }
 
       if (path === '/books/search') {
         const q = (url.searchParams.get('q') || '').slice(0, 200);
