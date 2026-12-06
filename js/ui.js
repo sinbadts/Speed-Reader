@@ -63,7 +63,6 @@ export const DEFAULT_SETTINGS = {
   skipWords: 10,
   quizAfterFinish: true,
   chapterCheck: false, // books: pause at each chapter end and offer a check
-  lookupDebug: false, // temporary: log touch/selection events in the reader
   pausePage: false, // RSVP: show the page around your place while paused
   rsvpCenter: false, // RSVP: fixed red letter placed so a typical flash is centered (else 35%)
   readFont: 'georgia', // reading font (see READ_FONTS)

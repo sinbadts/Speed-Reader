@@ -678,36 +678,6 @@ export async function renderReader(root, docId, mode, navigate) {
 
   // A word selected for Look Up: the next tap only clears the selection (the tap itself
   // clears it before 'click' fires, so remember it at pointerdown).
-  // Temporary diagnostics for Look Up on iPhone (Settings → Look Up diagnostics).
-  if (settings.lookupDebug) {
-    const log = h('div', { class: 'lookup-debug' });
-    const lines = [];
-    const t0 = Date.now();
-    const add = (msg) => {
-      lines.push(`${((Date.now() - t0) / 1000).toFixed(1)} ${msg}`);
-      while (lines.length > 9) lines.shift();
-      log.textContent = lines.join('\n');
-    };
-    const where = (e) => { const t = e.target; return t ? `${t.tagName}${t.className ? '.' + String(t.className).split(' ')[0] : ''}${t.tagName === 'SPAN' ? ' "' + t.textContent.slice(0, 16) + '"' : ''}` : '?'; };
-    for (const type of ['touchstart', 'touchend', 'touchcancel', 'pointercancel', 'contextmenu', 'click', 'dblclick']) {
-      stage.addEventListener(type, (e) => add(`${type} ${where(e)}${e.defaultPrevented ? ' (prevented)' : ''}`), true);
-    }
-    let lastSel = '';
-    document.addEventListener('selectionchange', () => {
-      const s = String(window.getSelection() || '');
-      if (s !== lastSel) { lastSel = s; add(`selection "${s.slice(0, 24)}"`); }
-    });
-    stage.addEventListener('scroll', () => add('scroll'), true);
-    setTimeout(() => {
-      const g = document.querySelector('.guide-text');
-      add(`spans ${g ? g.querySelectorAll('span').length : 0} paras ${g ? g.querySelectorAll('p').length : 0} words ${words.length}`);
-    }, 1500);
-    document.body.append(log);
-    window.addEventListener('hashchange', () => log.remove(), { once: true });
-  }
-
-  // A word selected for Look Up: the next tap only clears the selection (the tap itself
-  // clears it before 'click' fires, so remember it at pointerdown).
   let hadSelection = false;
   stage.addEventListener('pointerdown', () => {
     const sel = window.getSelection && window.getSelection();
