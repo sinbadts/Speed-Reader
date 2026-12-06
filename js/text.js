@@ -102,3 +102,10 @@ export function splitTitle(text) {
   const words = text.trim().split(/\s+/).slice(0, 8).join(' ');
   return { title: words.length > 60 ? words.slice(0, 60) + '…' : words + '…', body: text };
 }
+
+// Book or article: chapters, a Gutenberg/EPUB/PDF source or more than 15,000 words means book.
+export function docKind(d) {
+  if (d.kind) return d.kind;
+  if ((d.chapters && d.chapters.length > 1) || /^gutenberg:|\.(epub|pdf)$/i.test(d.source || '') || d.wordCount > 15000) return 'book';
+  return 'article';
+}

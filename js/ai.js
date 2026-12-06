@@ -196,3 +196,25 @@ export async function testSetup(model) {
   body.max_tokens = 2000;
   return ask(body, { timeout: 60000 });
 }
+
+// Articles only: a short summary and the key points.
+const SUMMARY_SCHEMA = {
+  type: 'object',
+  properties: { summary: { type: 'string' }, key_points: { type: 'array', items: { type: 'string' } } },
+  required: ['summary', 'key_points'],
+  additionalProperties: false,
+};
+export function estimateSummaryCost(words, modelId) {
+  const m = modelInfo(modelId);
+  if (m.inPrice == null) return null;
+  return ((Math.min(words, MAX_WORDS) * TOKENS_PER_WORD + 600) * m.inPrice + 2500 * m.outPrice) / 1e6;
+}
+export async function summarize({ passage, title, model }) {
+  const system = 'You summarize an article for one adult reader in plain American English. '
+    + 'Summary: three to five sentences giving the main point and how the author supports it. '
+    + 'Key points: four to seven short bullet points, each one sentence, in the order they appear. '
+    + 'Use only what the article says. No opinions of your own, no preamble.';
+  const user = `${passageBlock(passage, title, '')}\n\nSummarize this article and list its key points.`;
+  const { parsed, cost } = await ask(request(model, system, user, SUMMARY_SCHEMA, 'low'));
+  return { summary: parsed.summary || '', points: (parsed.key_points || []).slice(0, 8), cost, model, at: Date.now() };
+}

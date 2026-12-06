@@ -125,17 +125,23 @@ async function readToc(zip, opf, opfDir, manifest) {
     const items = [...manifest.values()];
     const navItem = [...opf.getElementsByTagNameNS('*', 'item')].find((i) => /\bnav\b/.test(i.getAttribute('properties') || ''));
     const entries = [];
-    const add = (base, href, title) => {
+    const add = (base, href, title, depth = 0) => {
       if (!href || !title) return;
       const [file, anchor] = href.split('#');
-      entries.push({ file: resolvePath(base, file), anchor: anchor ? decodeURIComponent(anchor) : '', title: title.replace(/\s+/g, ' ').trim() });
+      entries.push({ file: resolvePath(base, file), anchor: anchor ? decodeURIComponent(anchor) : '', title: title.replace(/\s+/g, ' ').trim(), depth });
+    };
+    // How deeply an entry is nested (0 = chapter, 1 = section inside it, ...).
+    const depthOf = (el, tag, stop) => {
+      let d = 0;
+      for (let p = el.parentNode; p && p !== stop; p = p.parentNode) if ((p.localName || p.nodeName) === tag) d++;
+      return d;
     };
     if (navItem) {
       const navPath = resolvePath(opfDir, navItem.getAttribute('href'));
       const navDir = navPath.includes('/') ? navPath.slice(0, navPath.lastIndexOf('/')) : '';
       const nav = parseXml(await zip.text(navPath), 'application/xhtml+xml');
       const tocNav = nav && ([...nav.getElementsByTagName('nav')].find((el) => /toc/.test(el.getAttribute('epub:type') || el.getAttributeNS('http://www.idpf.org/2007/ops', 'type') || '')) || nav.getElementsByTagName('nav')[0]);
-      if (tocNav) for (const a of tocNav.getElementsByTagName('a')) add(navDir, a.getAttribute('href'), a.textContent);
+      if (tocNav) for (const a of tocNav.getElementsByTagName('a')) add(navDir, a.getAttribute('href'), a.textContent, Math.max(0, depthOf(a, 'ol', tocNav) - 1));
     }
     if (!entries.length) {
       const ncxItem = items.find((i) => /ncx/.test(i.type || '') || /\.ncx$/i.test(i.href || ''));
@@ -147,7 +153,7 @@ async function readToc(zip, opf, opfDir, manifest) {
           for (const np of ncx.getElementsByTagNameNS('*', 'navPoint')) {
             const label = np.getElementsByTagNameNS('*', 'text')[0]?.textContent;
             const src = np.getElementsByTagNameNS('*', 'content')[0]?.getAttribute('src');
-            add(ncxDir, src, label);
+            add(ncxDir, src, label, depthOf(np, 'navPoint', null));
           }
         }
       }
@@ -223,11 +229,11 @@ export async function importEpub(file) {
   if (!wordCount) throw new Error('No readable text found in this EPUB.');
   // Prefer the book's own table of contents; fall back to one entry per file.
   const fromToc = toc
-    .map((t, k) => ({ title: t.title.slice(0, 80), wordIndex: tocIndex[k], k }))
+    .map((t, k) => ({ title: t.title.slice(0, 80), wordIndex: tocIndex[k], k, depth: Math.min(t.depth || 0, 3) }))
     .filter((c) => c.wordIndex >= 0 && c.wordIndex < wordCount)
     .sort((a, b) => a.wordIndex - b.wordIndex || a.k - b.k)
     .filter((c, i, arr) => i === 0 || c.wordIndex !== arr[i - 1].wordIndex) // same spot: keep the first
-    .map(({ title: t, wordIndex }) => ({ title: t, wordIndex }));
+    .map(({ title: t, wordIndex, depth }) => (depth ? { title: t, wordIndex, depth } : { title: t, wordIndex }));
   return { title: author ? `${title} — ${author}` : title, text: paragraphs.join('\n\n'), chapters: fromToc.length > 1 ? fromToc : chapters, source: file.name };
 }
 

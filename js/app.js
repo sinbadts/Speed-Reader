@@ -1,6 +1,6 @@
 // App entry: routing and the library / add / quiz / settings / help screens.
 import { db, uid, requestPersistence } from './db.js';
-import { cleanText, countWords, splitTitle, tokenize, formatDuration } from './text.js';
+import { cleanText, countWords, splitTitle, tokenize, formatDuration, docKind } from './text.js';
 import { importFromUrl, importEpub, importPdf, stripGutenberg } from './importers.js';
 import { renderReader } from './reader.js';
 import { renderStats } from './stats.js';
@@ -12,7 +12,7 @@ import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js
 import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.8.2';
+export const APP_VERSION = '1.10.0';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -21,7 +21,14 @@ function navigate(hash) {
   else location.hash = hash;
 }
 
-async function route() {
+// Screens are drawn one at a time, so two quick navigations can't both draw into the page.
+let routing = Promise.resolve();
+function route() {
+  routing = routing.then(drawRoute, drawRoute);
+  return routing;
+}
+
+async function drawRoute() {
   if (location.hash.startsWith('#import=')) { await importFromHash(); return; }
   if (cleanup) { const c = cleanup; cleanup = null; await c(); }
   view.replaceChildren();
@@ -172,11 +179,6 @@ async function renderLibrary() {
 }
 
 // A book: has chapters, came from Gutenberg or an EPUB/PDF file, or is long. Can be overridden.
-function docKind(d) {
-  if (d.kind) return d.kind;
-  if ((d.chapters && d.chapters.length > 1) || /^gutenberg:|\.(epub|pdf)$/i.test(d.source || '') || d.wordCount > 15000) return 'book';
-  return 'article';
-}
 
 async function docMenu(d) {
   const choice = await modal({
@@ -676,6 +678,7 @@ async function renderSettings(params = new URLSearchParams()) {
     num('Words highlighted (Guide)', 'guideChunk', 1, 8, 1),
     num('Skip buttons jump by', 'skipWords', 5, 50, 5, ' words'),
     check('Smart pauses (longer on punctuation, long words, new paragraphs)', 'smartPauses'),
+    check('RSVP: when paused, show the whole page with your place highlighted (tap a word to move there; play returns to RSVP)', 'pausePage'),
     check('RSVP: red focus letter', 'rsvpRed'),
     check('RSVP: guide marks above and below the red letter', 'rsvpTicks'),
     check('Offer a comprehension check when I finish', 'quizAfterFinish'),
