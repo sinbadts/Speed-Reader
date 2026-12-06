@@ -236,7 +236,7 @@ details .btn { margin: 4px 6px 4px 0; }
 .size-row.width-row { margin-top: 6px; }
 .size-row[hidden] { display: none; }
 .width-label { color: var(--muted); white-space: nowrap; }
-/* Library: books vs articles (colour stripe plus a text label, so it isn't colour alone) */
+/* Library: books vs articles (color stripe plus a text label, so it isn't color alone) */
 .doc.kind-book { border-left: 6px solid var(--kind-book); }
 .doc.kind-article { border-left: 6px solid var(--kind-article); }
 .kind-tag { font-weight: 650; }

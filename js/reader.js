@@ -197,7 +197,7 @@ export async function renderReader(root, docId, mode, navigate) {
 
   // ----- RSVP text size -----
   // Use the chosen size. A word group that would spill off one side is slid sideways
-  // (the red letter moves off centre for that group); only a group wider than the
+  // (the red letter moves off center for that group); only a group wider than the
   // whole screen is shrunk.
   const measureCtx = document.createElement('canvas').getContext('2d');
   const ANCHOR = 0.35;
@@ -246,7 +246,7 @@ export async function renderReader(root, docId, mode, navigate) {
         size = Math.max(14, Math.floor(size * k));
         lw *= k; fw *= k; rw *= k;
       }
-      // The red letter sits ANCHOR of the way across (left of centre: most of a word
+      // The red letter sits ANCHOR of the way across (left of center: most of a word
       // comes after its red letter, so this leaves more room on the right).
       const W = wordBox.clientWidth;
       const x0 = (W - fw) * ANCHOR + fw / 2;

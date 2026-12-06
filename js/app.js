@@ -10,7 +10,7 @@ import { h, toast, modal, getSettings, saveSettings, applyTheme, getPaces } from
 import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.5.1';
+export const APP_VERSION = '1.5.2';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -135,7 +135,7 @@ async function renderLibrary() {
       h('button', { class: 'btn', onclick: addSample }, 'Try a short sample')));
   }
 
-  // Books and articles: colour stripe + label, and filter buttons.
+  // Books and articles: color stripe + label, and filter buttons.
   let filter = localStorage.getItem('speed-reader-lib-filter') || 'all';
   const counts = { all: docs.length, book: 0, article: 0 };
   for (const d of docs) counts[docKind(d)]++;
@@ -600,7 +600,7 @@ function renderHelp() {
       h('li', {}, 'Tap "Copy the script" below, then open the Shortcuts app.'),
       h('li', {}, 'Tap + (top right) to start a new shortcut.'),
       h('li', {}, 'Tap the search box at the bottom (Search Actions), type "javascript", and tap "Run JavaScript on Webpage".'),
-      h('li', {}, 'Tap inside the grey code box, select all the sample code, delete it, and paste.'),
+      h('li', {}, 'Tap inside the gray code box, select all the sample code, delete it, and paste.'),
       h('li', {}, 'Search again for "Copy to Clipboard" and tap it so it goes below the JavaScript action.'),
       h('li', {}, 'Tap the ⓘ / Details button (at the bottom, or in the menu under the shortcut name at the top). Turn on "Show in Share Sheet" and tap Done.'),
       h('li', {}, 'A new box appears at the top: "Receive … input from Share Sheet". Tap the blue words after "Receive", untick everything except "Safari web pages", and tap Done.'),
