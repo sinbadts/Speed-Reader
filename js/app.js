@@ -10,7 +10,7 @@ import { h, toast, modal, getSettings, saveSettings, applyTheme, getPaces } from
 import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.5.0';
+export const APP_VERSION = '1.5.1';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -135,21 +135,44 @@ async function renderLibrary() {
       h('button', { class: 'btn', onclick: addSample }, 'Try a short sample')));
   }
 
+  // Books and articles: colour stripe + label, and filter buttons.
+  let filter = localStorage.getItem('speed-reader-lib-filter') || 'all';
+  const counts = { all: docs.length, book: 0, article: 0 };
+  for (const d of docs) counts[docKind(d)]++;
+  if (docs.length && counts.book && counts.article) {
+    const chips = h('div', { class: 'chips lib-filter' });
+    for (const [k, label] of [['all', 'All'], ['book', 'Books'], ['article', 'Articles']]) {
+      const b = h('button', { class: `chip${k !== 'all' ? ' kind-' + k : ''}${filter === k ? ' on' : ''}` }, `${label} (${counts[k]})`);
+      b.addEventListener('click', () => { localStorage.setItem('speed-reader-lib-filter', k); route(); });
+      chips.append(b);
+    }
+    page.append(chips);
+  } else filter = 'all';
+
   const list = h('ul', { class: 'doc-list' });
   for (const d of docs) {
+    const kind = docKind(d);
+    if (filter !== 'all' && kind !== filter) continue;
     const pct = d.wordCount > 1 ? Math.round((d.position / (d.wordCount - 1)) * 100) : 0;
     const leftMs = ((d.wordCount - d.position) / settings.wpm) * 60000;
     const status = d.finishedAt && pct >= 99 ? 'Finished' : `${pct}% · ${formatDuration(leftMs)} left`;
     const open = () => navigate(`#/${d.lastMode === 'guide' ? 'guide' : 'read'}/${d.id}`);
-    list.append(h('li', { class: 'doc' },
+    list.append(h('li', { class: `doc kind-${kind}` },
       h('button', { class: 'doc-main', onclick: open },
         h('div', { class: 'doc-title' }, d.title),
-        h('div', { class: 'doc-meta' }, `${d.wordCount.toLocaleString()} words · ${status}`),
+        h('div', { class: 'doc-meta' }, h('span', { class: 'kind-tag' }, kind === 'book' ? 'Book' : 'Article'), ` · ${d.wordCount.toLocaleString()} words · ${status}`),
         h('div', { class: 'bar' }, h('div', { class: 'bar-fill', style: { width: pct + '%' } }))),
       h('button', { class: 'doc-more', 'aria-label': 'More options', onclick: () => docMenu(d) }, '⋯')));
   }
   page.append(list);
   view.append(page);
+}
+
+// A book: has chapters, came from Gutenberg or an EPUB/PDF file, or is long. Can be overridden.
+function docKind(d) {
+  if (d.kind) return d.kind;
+  if ((d.chapters && d.chapters.length > 1) || /^gutenberg:|\.(epub|pdf)$/i.test(d.source || '') || d.wordCount > 15000) return 'book';
+  return 'article';
 }
 
 async function docMenu(d) {
@@ -161,6 +184,7 @@ async function docMenu(d) {
       { label: 'Guide mode', value: 'guide' },
       { label: 'Comprehension check', value: 'quiz' },
       { label: 'Rename', value: 'rename' },
+      { label: docKind(d) === 'book' ? 'Mark as article' : 'Mark as book', value: 'kind' },
       { label: 'Start over', value: 'restart' },
       { label: 'Delete', value: 'delete', danger: true },
       { label: 'Cancel', value: null },
@@ -169,6 +193,12 @@ async function docMenu(d) {
   if (choice === 'read') navigate(`#/read/${d.id}`);
   else if (choice === 'guide') navigate(`#/guide/${d.id}`);
   else if (choice === 'quiz') navigate(`#/quiz/${d.id}`);
+  else if (choice === 'kind') {
+    const full = await db.get('docs', d.id);
+    full.kind = docKind(d) === 'book' ? 'article' : 'book';
+    await db.put('docs', full);
+    route();
+  }
   else if (choice === 'rename') {
     const input = h('input', { type: 'text', value: d.title, class: 'input' });
     const ok = await modal({ title: 'Rename', body: input, buttons: [{ label: 'Cancel', value: false }, { label: 'Save', value: true, primary: true }] });
