@@ -119,7 +119,7 @@ export async function renderStats(root) {
   page.append(h('h2', {}, 'Comprehension checks'));
   const qs = quizzes.sort((a, b) => b.at - a.at).slice(0, 15);
   if (!qs.length) {
-    page.append(h('p', { class: 'muted' }, 'None yet. You get offered one when you finish an item, or open one from the library (⋯ menu).'));
+    page.append(h('p', { class: 'muted' }, 'None yet. Pause while reading and tap ✓ Check, finish an item, or use the ⋯ menu in the library.'));
   } else {
     const scored = qs.filter((q) => q.total > 0);
     if (scored.length) {
@@ -130,7 +130,7 @@ export async function renderStats(root) {
       h('li', {}, h('strong', {}, q.total ? `${q.score}/${q.total}` : 'Self-rating'),
         q.selfRating ? ` · felt ${q.selfRating}/5` : '',
         q.wpm ? ` · at ${q.wpm} wpm` : '',
-        h('div', { class: 'muted small' }, `${titles.get(q.docId) || 'Deleted item'} · ${new Date(q.at).toLocaleDateString()}`)))));
+        h('div', { class: 'muted small' }, `${titles.get(q.docId) || 'Deleted item'}${q.label ? ` · ${q.label}` : ''}${q.words ? ` · ${q.words.toLocaleString()} words` : ''} · ${new Date(q.at).toLocaleDateString()}`)))));
   }
   root.append(page);
 }

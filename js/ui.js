@@ -61,6 +61,7 @@ export const DEFAULT_SETTINGS = {
   theme: 'dark',
   skipWords: 10,
   quizAfterFinish: true,
+  chapterCheck: false, // books: pause at each chapter end and offer a check
 };
 
 // Settings are saved twice: in localStorage (instant, survives the app being closed

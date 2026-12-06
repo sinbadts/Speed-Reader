@@ -11,7 +11,7 @@ import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js
 import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.6.0';
+export const APP_VERSION = '1.7.0';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -450,11 +450,17 @@ async function renderQuiz(docId, params) {
   view.append(page);
   if (!doc) { page.append(h('p', {}, 'That item is no longer in your library.')); return; }
   const { words } = tokenize(doc.text);
-  let to = params.has('to') ? Number(params.get('to')) : (doc.position > 50 ? doc.position : words.length - 1);
-  let from = params.has('from') ? Number(params.get('from')) : Math.max(0, to - 1500);
-  if (to - from < 1500 && params.has('from')) from = Math.max(0, to - 1500); // use a decent-sized passage
-  page.append(h('h1', {}, 'Comprehension check'), h('p', { class: 'muted small' }, doc.title));
-  const questions = to - from >= 60 ? buildQuiz(words.slice(from, to + 1), 4) : [];
+  const to = Math.min(words.length - 1, params.has('to') ? Number(params.get('to')) : (doc.position > 50 ? doc.position : words.length - 1));
+  const from = Math.max(0, params.has('from') ? Number(params.get('from')) : to - 1500);
+  const label = params.get('label') || '';
+  const back = params.get('back'); // 'read' or 'guide' when opened from the reader
+  const span = to - from + 1;
+  // More questions for longer stretches: 4 up to 1,500 words, 6 up to 5,000, then 8.
+  const count = span > 5000 ? 8 : span > 1500 ? 6 : 4;
+  if (back) page.append(h('a', { class: 'back-link', href: `#/${back}/${docId}` }, '‹ Back to reading'));
+  page.append(h('h1', {}, 'Comprehension check'),
+    h('p', { class: 'muted small' }, doc.title, h('br'), `${label ? label + ' · ' : ''}${span.toLocaleString()} words`));
+  const questions = span >= 60 ? buildQuiz(words.slice(from, to + 1), count) : [];
   const settings = await getSettings();
 
   let score = 0, selfRating = 0;
@@ -498,9 +504,12 @@ async function renderQuiz(docId, params) {
       await db.put('quizzes', {
         id: uid(), docId, at: Date.now(), score, total: questions.length,
         questions: questions.length, selfRating, recall: recall.value.trim(), wpm: settings.wpm,
+        from, to, words: span, label,
       });
+      const fresh = await db.get('docs', docId);
+      if (fresh) { fresh.lastCheckIndex = Math.max(fresh.lastCheckIndex ?? -1, to); await db.put('docs', fresh); }
       toast(questions.length ? `Saved: ${score} of ${questions.length} right.` : 'Saved.');
-      navigate('#/stats');
+      navigate(back ? `#/${back}/${docId}` : '#/stats');
     } }, 'Save result')));
 }
 
@@ -547,7 +556,8 @@ async function renderSettings() {
     num('Words highlighted (Guide)', 'guideChunk', 1, 8, 1),
     num('Skip buttons jump by', 'skipWords', 5, 50, 5, ' words'),
     check('Smart pauses (longer on punctuation, long words, new paragraphs)', 'smartPauses'),
-    check('Offer a comprehension check when I finish', 'quizAfterFinish')));
+    check('Offer a comprehension check when I finish', 'quizAfterFinish'),
+    check('In books, pause at the end of each chapter and offer a check', 'chapterCheck')));
   page.append(h('section', { class: 'card' }, h('h2', {}, 'Look'),
     num('RSVP word size', 'fontSize', 24, 96, 2, ' px'),
     num('Guide text size', 'guideFontSize', 14, 48, 1, ' px'),
