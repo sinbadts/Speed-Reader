@@ -80,7 +80,13 @@ export async function renderReader(root, docId, mode, navigate) {
     input.addEventListener('change', () => { settings[key] = input.checked; applyMarks(); saveSettings({ [key]: input.checked }); });
     return h('label', { class: 'mark-toggle small' }, input, h('span', {}, label));
   };
-  const marksRow = h('div', { class: 'size-row marks-row' }, markToggle('Red letter', 'rsvpRed'), markToggle('Guide marks', 'rsvpTicks'));
+  const centerToggle = (() => {
+    const input = h('input', { type: 'checkbox' });
+    input.checked = !!settings.rsvpCenter;
+    input.addEventListener('change', () => { settings.rsvpCenter = input.checked; saveSettings({ rsvpCenter: input.checked }); pacer.show(); });
+    return h('label', { class: 'mark-toggle small' }, input, h('span', {}, 'Center words'));
+  })();
+  const marksRow = h('div', { class: 'size-row marks-row' }, markToggle('Red letter', 'rsvpRed'), markToggle('Guide marks', 'rsvpTicks'), centerToggle);
   function applyMarks() {
     stage.classList.toggle('no-red', settings.rsvpRed === false);
     stage.classList.toggle('no-ticks', settings.rsvpTicks === false);
@@ -245,6 +251,29 @@ export async function renderReader(root, docId, mode, navigate) {
     return c;
   }
 
+  // Where the red letter goes so that an average flash at this chunk size, text size and
+  // width looks centered. Measured from up to 150 flashes spread through the text, then
+  // kept fixed (recomputed only when one of those settings or the screen width changes).
+  let anchorCache = { key: '', x: 0 };
+  function centeredAnchor(W) {
+    const key = `${W}|${rsvpSize}|${settings.chunk}|${settings.autoWidth}`;
+    if (anchorCache.key === key) return anchorCache.x;
+    measureCtx.font = fontAt(rsvpSize);
+    let L = 0, R = 0, n = 0;
+    const step = Math.max(1, Math.floor(words.length / 150));
+    for (let i = 0; i < words.length && n < 150; i += step) {
+      const parts = splitForDisplay(pacer.groupAt(i).words);
+      const fw = measureCtx.measureText(parts.focal).width;
+      const lw = measureCtx.measureText(parts.left).width + fw / 2;
+      const rw = measureCtx.measureText(parts.right).width + fw / 2;
+      if (lw + rw > W - 8) continue; // flashes too wide for the screen don't count
+      L += lw; R += rw; n++;
+    }
+    const x = n ? W / 2 - (R / n - L / n) / 2 : W * ANCHOR;
+    anchorCache = { key, x: Math.max(W * 0.2, Math.min(W * 0.6, x)) };
+    return anchorCache.x;
+  }
+
   function showRsvp(g) {
     const parts = splitForDisplay(g.words);
     left.textContent = parts.left;
@@ -266,16 +295,21 @@ export async function renderReader(root, docId, mode, navigate) {
       }
       // The red letter sits ANCHOR of the way across (left of center: most of a word
       // comes after its red letter, so this leaves more room on the right).
+      // With "Center words", the red letter still stays put, but at a spot chosen so a
+      // typical flash for this chunk size sits in the middle of the screen.
       const W = wordBox.clientWidth;
-      const x0 = (W - fw) * ANCHOR + fw / 2;
+      const gridX0 = (W - fw) * ANCHOR + fw / 2;
+      const x0 = settings.rsvpCenter && pacer ? centeredAnchor(W) : gridX0;
+      shift = x0 - gridX0;
       const leftSpace = x0 - 4;
       const rightSpace = W - x0 - 4;
       const leftNeed = lw + fw / 2;
       const rightNeed = rw + fw / 2;
-      if (rightNeed > rightSpace) shift = -(rightNeed - rightSpace);
-      else if (leftNeed > leftSpace) shift = leftNeed - leftSpace;
+      // Only a flash that would spill off the screen is slid sideways.
+      if (rightNeed > rightSpace) shift -= rightNeed - rightSpace;
+      else if (leftNeed > leftSpace) shift += leftNeed - leftSpace;
       // Keep the little guide marks over the red letter.
-      const tickX = wordBox.offsetLeft + x0;
+      const tickX = wordBox.offsetLeft + gridX0 + shift;
       for (const t of ticks) t.style.left = `${tickX}px`;
     }
     wordBox.style.fontSize = size + 'px';
@@ -697,7 +731,9 @@ export async function renderReader(root, docId, mode, navigate) {
     }
 
     draw();
-    const shown = modal({ title: doc.title, body: h('div', { class: 'panel' }, tabs.length > 1 ? h('div', { class: 'segs' }, tabBtns) : '', body), buttons: [{ label: 'Close', value: null }] });
+    const settingsLink = h('a', { class: 'btn panel-settings', href: `#/settings?back=${mode === 'guide' ? 'guide' : 'read'}/${docId}` }, '⚙ Settings');
+    settingsLink.addEventListener('click', () => document.querySelector('.modal-backdrop')?.remove());
+    const shown = modal({ title: doc.title, body: h('div', { class: 'panel' }, tabs.length > 1 ? h('div', { class: 'segs' }, tabBtns) : '', body, settingsLink), buttons: [{ label: 'Close', value: null }] });
     await shown;
     if (was) pacer.play();
   }
