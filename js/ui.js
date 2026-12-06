@@ -61,6 +61,13 @@ export const DEFAULT_SETTINGS = {
   theme: 'dark',
   skipWords: 10,
   quizAfterFinish: true,
+  chapterCheck: false, // books: pause at each chapter end and offer a check
+  rsvpRed: true, // RSVP: color the focus letter
+  rsvpTicks: true, // RSVP: small guide marks above and below it
+  aiQuiz: false, // Smart questions (Claude) by default
+  aiModel: 'claude-haiku-5-5', // or 'claude-sonnet-5-5', or 'custom' (aiModelCustom)
+  aiModelCustom: '',
+  aiSpent: 0, // estimated dollars spent on Smart questions, this phone
 };
 
 // Settings are saved twice: in localStorage (instant, survives the app being closed

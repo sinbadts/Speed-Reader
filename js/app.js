@@ -5,12 +5,14 @@ import { importFromUrl, importEpub, importPdf, stripGutenberg } from './importer
 import { renderReader } from './reader.js';
 import { renderStats } from './stats.js';
 import { buildQuiz } from './quiz.js';
+import { MODELS, DEFAULT_MODEL, MAX_WORDS, modelInfo, chosenModel, questionCount, estimateCost, money, makeQuestions, gradeAnswers, testSetup } from './ai.js';
 import { exportBackup, importBackup } from './backup.js';
 import { h, toast, modal, getSettings, saveSettings, applyTheme, getPaces } from './ui.js';
 import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js';
+import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.5.1';
+export const APP_VERSION = '1.8.1';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -36,7 +38,7 @@ async function route() {
       case 'add': await renderAdd(params); break;
       case 'books': await renderBooks(params); break;
       case 'stats': await renderStats(view); break;
-      case 'settings': await renderSettings(); break;
+      case 'settings': await renderSettings(params); break;
       case 'help': renderHelp(); break;
       case 'quiz': await renderQuiz(parts[1], params); break;
       default: await renderLibrary();
@@ -135,7 +137,7 @@ async function renderLibrary() {
       h('button', { class: 'btn', onclick: addSample }, 'Try a short sample')));
   }
 
-  // Books and articles: colour stripe + label, and filter buttons.
+  // Books and articles: color stripe + label, and filter buttons.
   let filter = localStorage.getItem('speed-reader-lib-filter') || 'all';
   const counts = { all: docs.length, book: 0, article: 0 };
   for (const d of docs) counts[docKind(d)]++;
@@ -371,14 +373,52 @@ async function renderBooks(params) {
   const setHash = () => { const p = new URLSearchParams(); if (q.value.trim()) p.set('q', q.value.trim()); if (topic) p.set('topic', topic); history.replaceState(null, '', '#/books' + (p.toString() ? '?' + p : '')); };
   const owned = new Map((await db.listDocs()).filter((d) => /^gutenberg:/.test(d.source || '')).map((d) => [d.source, d.id]));
 
+  // Saved catalog: instant title/author search on the phone.
+  const catStatus = h('span', { class: 'small muted' });
+  const catBtn = h('button', { class: 'btn small' });
+  const catCard = h('div', { class: 'catalog-bar' }, catStatus, catBtn);
+  let info = await catalogInfo();
+  function paintCatalog() {
+    if (!info) {
+      catStatus.textContent = 'Search is slow because it asks Gutenberg each time. Save the catalog (about 14 MB, once) for instant search.';
+      catBtn.textContent = 'Save catalog';
+      catBtn.classList.add('primary');
+    } else {
+      const when = new Date(info.updatedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+      catStatus.textContent = info.ageDays >= STALE_DAYS
+        ? `Saved catalog is ${info.ageDays} days old, so newer books are missing. ${info.count.toLocaleString()} books.`
+        : `Instant search: ${info.count.toLocaleString()} books saved ${when}.`;
+      catBtn.textContent = 'Update';
+      catBtn.classList.toggle('primary', info.ageDays >= STALE_DAYS);
+    }
+  }
+  paintCatalog();
+  catBtn.addEventListener('click', async () => {
+    catBtn.disabled = true;
+    try {
+      const r = await downloadCatalog((msg) => { catStatus.textContent = msg; });
+      info = await catalogInfo();
+      toast(`Catalog saved: ${r.count.toLocaleString()} books.`);
+    } catch (e) {
+      console.error(e);
+      modal({ title: 'Could not save the catalog', body: e.code === 'OLD_WORKER' ? h('div', {}, h('p', {}, e.message), updateInboxSteps()) : e.message });
+    }
+    catBtn.disabled = false;
+    paintCatalog();
+  });
+
   async function load(reset) {
     if (reset) { current = 1; list.replaceChildren(); }
-    note.textContent = q.value.trim() ? 'Searching… the catalog can take up to 30 seconds for a search.' : 'Loading…';
+    const local = !!(info && q.value.trim());
+    note.textContent = q.value.trim() && !local ? 'Searching… this can take up to 30 seconds. Save the catalog above for instant search.' : 'Loading…';
     more.hidden = true;
     try {
-      const r = await searchBooks(q.value.trim(), current, topic);
+      const r = local ? await searchCatalog(q.value.trim(), { topic, page: current }) : await searchBooks(q.value.trim(), current, topic);
       const label = (TOPICS.find(([t]) => t === topic) || [])[1];
-      note.textContent = q.value.trim() || topic ? `${r.count.toLocaleString()} books${topic ? ` in ${label}` : ''}, most popular first` : 'Most popular on Project Gutenberg';
+      const nBooks = `${r.count.toLocaleString()} book${r.count === 1 ? '' : 's'}`;
+      note.textContent = local
+        ? `${nBooks}${topic ? ` in ${label}` : ''}, best title matches first`
+        : q.value.trim() || topic ? `${nBooks}${topic ? ` in ${label}` : ''}, most popular first` : 'Most popular on Project Gutenberg';
       for (const b of r.results) {
         const have = owned.get(`gutenberg:${b.id}`);
         const btn = h('button', { class: have ? 'btn small' : 'btn small primary' }, have ? 'Open' : 'Add');
@@ -400,7 +440,7 @@ async function renderBooks(params) {
   q.addEventListener('keydown', (e) => { if (e.key === 'Enter') go.click(); });
   more.addEventListener('click', () => { current++; load(false); });
 
-  page.append(h('div', { class: 'row' }, q, go), chips, note, list, more, sources);
+  page.append(h('div', { class: 'row' }, q, go), catCard, chips, note, list, more, sources);
   load(true);
 }
 
@@ -411,37 +451,156 @@ async function renderQuiz(docId, params) {
   view.append(page);
   if (!doc) { page.append(h('p', {}, 'That item is no longer in your library.')); return; }
   const { words } = tokenize(doc.text);
-  let to = params.has('to') ? Number(params.get('to')) : (doc.position > 50 ? doc.position : words.length - 1);
-  let from = params.has('from') ? Number(params.get('from')) : Math.max(0, to - 1500);
-  if (to - from < 1500 && params.has('from')) from = Math.max(0, to - 1500); // use a decent-sized passage
-  page.append(h('h1', {}, 'Comprehension check'), h('p', { class: 'muted small' }, doc.title));
-  const questions = to - from >= 60 ? buildQuiz(words.slice(from, to + 1), 4) : [];
+  const to = Math.min(words.length - 1, params.has('to') ? Number(params.get('to')) : (doc.position > 50 ? doc.position : words.length - 1));
+  const from = Math.max(0, params.has('from') ? Number(params.get('from')) : to - 1500);
+  const label = params.get('label') || '';
+  const back = params.get('back'); // 'read' or 'guide' when opened from the reader
+  const span = to - from + 1;
   const settings = await getSettings();
+  if (back) page.append(h('a', { class: 'back-link', href: `#/${back}/${docId}` }, '‹ Back to reading'));
+  page.append(h('h1', {}, 'Comprehension check'),
+    h('p', { class: 'muted small' }, doc.title, h('br'), `${label ? label + ' · ' : ''}${span.toLocaleString()} words`));
 
-  let score = 0, selfRating = 0;
-  if (!questions.length) {
-    page.append(h('p', {}, 'There is not enough text read yet to make questions. You can still rate how well you understood it.'));
-  } else {
-    page.append(h('p', { class: 'muted small' }, 'Pick the missing word. Questions come from the part you just read.'));
+  // What gets saved: filled in by whichever kind of check is showing.
+  const result = { mode: 'local', score: 0, total: 0, extra: {} };
+  const body = h('div');
+  const aiReady = !!settings.inboxConnected;
+  let mode = aiReady && settings.aiQuiz && navigator.onLine !== false ? 'ai' : 'local';
+  const modeBtns = {
+    local: h('button', { class: 'btn choice' }, 'Quick (on phone)'),
+    ai: h('button', { class: 'btn choice' }, 'Smart (Claude)'),
+  };
+  const showMode = (m) => {
+    mode = m;
+    Object.entries(modeBtns).forEach(([k, b]) => b.classList.toggle('selected', k === m));
+    body.replaceChildren();
+    if (m === 'ai') smart(); else quick();
+  };
+  modeBtns.local.addEventListener('click', () => showMode('local'));
+  modeBtns.ai.addEventListener('click', () => showMode('ai'));
+  if (aiReady) page.append(h('div', { class: 'row mode-switch' }, modeBtns.local, modeBtns.ai));
+  else page.append(h('p', { class: 'muted small' }, 'Want deeper questions written and graded by Claude? See ', h('a', { href: '#/settings' }, 'Settings → Smart questions'), '.'));
+  page.append(body);
+
+  // ----- Quick check: fill-in-the-blank, made on the phone.
+  let quickQs = null;
+  function quick() {
+    // More questions for longer stretches: 4 up to 1,500 words, 6 up to 5,000, then 8.
+    const count = span > 5000 ? 8 : span > 1500 ? 6 : 4;
+    if (!quickQs) quickQs = span >= 60 ? buildQuiz(words.slice(from, to + 1), count) : [];
+    const questions = quickQs;
+    Object.assign(result, { mode: 'local', score: 0, total: questions.length, extra: {} });
+    if (!questions.length) {
+      body.append(h('p', {}, 'There is not enough text read yet to make questions. You can still rate how well you understood it.'));
+    } else {
+      body.append(h('p', { class: 'muted small' }, 'Pick the missing word. Questions come from the part you just read.'));
+    }
+    questions.forEach((q, n) => {
+      const box = h('div', { class: 'card quiz-q' }, h('p', {}, `${n + 1}. ${q.prompt}`));
+      const btns = q.choices.map((c) => h('button', { class: 'btn choice' }, c));
+      btns.forEach((b) => b.addEventListener('click', () => {
+        if (box.dataset.done) return;
+        box.dataset.done = '1';
+        const right = b.textContent === q.answer;
+        if (right) result.score++;
+        btns.forEach((x) => {
+          x.disabled = true;
+          if (x.textContent === q.answer) { x.classList.add('correct'); x.textContent = '✓ ' + x.textContent; }
+        });
+        if (!right) { b.classList.add('wrong'); b.textContent = '✗ ' + b.textContent; }
+      }));
+      box.append(h('div', { class: 'choices' }, btns));
+      body.append(box);
+    });
   }
-  questions.forEach((q, n) => {
-    const box = h('div', { class: 'card quiz-q' }, h('p', {}, `${n + 1}. ${q.prompt}`));
-    const btns = q.choices.map((c) => h('button', { class: 'btn choice' }, c));
-    btns.forEach((b) => b.addEventListener('click', () => {
-      if (box.dataset.done) return;
-      box.dataset.done = '1';
-      const right = b.textContent === q.answer;
-      if (right) score++;
-      btns.forEach((x) => {
-        x.disabled = true;
-        if (x.textContent === q.answer) { x.classList.add('correct'); x.textContent = '✓ ' + x.textContent; }
-      });
-      if (!right) { b.classList.add('wrong'); b.textContent = '✗ ' + b.textContent; }
-    }));
-    box.append(h('div', { class: 'choices' }, btns));
-    page.append(box);
-  });
 
+  // ----- Smart questions: written and graded by Claude through the inbox.
+  let smartState = null; // kept so switching back and forth doesn't ask Claude again
+  async function smart() {
+    Object.assign(result, { mode: 'ai', score: 0, total: 0, extra: {} });
+    const model = chosenModel(settings);
+    const info = modelInfo(model);
+    const usedFrom = Math.max(from, to - MAX_WORDS + 1);
+    const passage = words.slice(usedFrom, to + 1).join(' ');
+    const fallback = (e) => {
+      const box = h('div', { class: 'card error small' }, h('p', {}, e.message));
+      if (e.code === 'OLD_WORKER') box.append(updateInboxSteps());
+      if (['NO_KEY', 'BAD_KEY', 'NO_CREDIT', 'BAD_MODEL'].includes(e.code)) box.append(h('p', {}, h('a', { href: '#/settings?focus=ai' }, 'Open Settings → Smart questions')));
+      box.append(h('button', { class: 'btn', onclick: () => showMode('local') }, 'Use the quick check instead'));
+      body.replaceChildren(box);
+    };
+    if (span < 150) { body.append(h('p', {}, 'Smart questions need at least 150 words of reading. Use the quick check for now, or read on.')); return; }
+    if (!smartState) {
+      const est = estimateCost(span, model);
+      const wait = h('p', { class: 'muted' }, `Claude is writing questions… (${info.name}${est != null ? `, about ${money(est)} for this check` : ''})`);
+      body.append(wait);
+      try {
+        const count = questionCount(Math.min(span, MAX_WORDS));
+        smartState = { ...(await makeQuestions({ passage, title: doc.title, label, count, model })), answers: [], graded: null };
+      } catch (e) {
+        if (mode === 'ai') fallback(e);
+        return;
+      }
+      if (mode !== 'ai') return; // switched away while waiting
+      body.replaceChildren();
+    }
+    const st = smartState;
+    result.extra = { model };
+    if (usedFrom > from) body.append(h('p', { class: 'muted small' }, `This stretch is long, so the questions cover the last ${MAX_WORDS.toLocaleString()} words.`));
+    body.append(h('p', { class: 'muted small' }, 'Answer in your own words. A sentence or two is plenty, and spelling doesn\'t count.'));
+    const boxes = st.questions.map((q, n) => {
+      const ta = h('textarea', { class: 'input', rows: 3, placeholder: 'Your answer' });
+      ta.value = st.answers[n] || '';
+      ta.addEventListener('input', () => { st.answers[n] = ta.value; });
+      const box = h('div', { class: 'card quiz-q' }, h('p', {}, h('strong', {}, `${n + 1}. `), q.question), ta);
+      body.append(box);
+      return { box, ta };
+    });
+    const gradeBtn = h('button', { class: 'btn primary' }, 'Grade my answers');
+    const status = h('p', { class: 'muted small' });
+    body.append(gradeBtn, status);
+
+    const showGrades = () => {
+      const g = st.graded;
+      gradeBtn.remove();
+      let points = 0;
+      st.questions.forEach((q, n) => {
+        const r = g.results[n];
+        points += r.score;
+        boxes[n].ta.disabled = true;
+        const mark = r.score === 2 ? '✓ Right' : r.score === 1 ? '½ Partly right' : '✗ Missed';
+        boxes[n].box.append(
+          h('p', { class: `grade grade-${r.score}` }, h('strong', {}, mark), r.feedback ? ` · ${r.feedback}` : ''),
+          h('details', { class: 'small' }, h('summary', {}, 'Model answer'),
+            h('p', {}, q.answer), q.evidence ? h('p', { class: 'muted' }, `From the text: “${q.evidence}”`) : ''));
+      });
+      result.score = points / 2;
+      result.total = st.questions.length;
+      result.extra = {
+        model, cost: (st.cost || 0) + (g.cost || 0),
+        items: st.questions.map((q, n) => ({ q: q.question, a: st.answers[n] || '', score: g.results[n].score, feedback: g.results[n].feedback })),
+      };
+      const costLine = result.extra.cost ? ` This check cost about ${money(result.extra.cost)}.` : '';
+      status.replaceChildren(h('strong', {}, `Score: ${result.score} of ${result.total}. `), g.overall || '', h('span', { class: 'muted' }, costLine));
+      status.className = 'small';
+    };
+    if (st.graded) { showGrades(); return; }
+    gradeBtn.addEventListener('click', async () => {
+      if (!st.answers.some((a) => (a || '').trim())) { toast('Type at least one answer first.'); return; }
+      gradeBtn.disabled = true; gradeBtn.textContent = 'Claude is grading…';
+      try {
+        st.graded = await gradeAnswers({ passage, title: doc.title, label, questions: st.questions, answers: st.answers, model });
+        if (mode === 'ai') showGrades();
+      } catch (e) {
+        gradeBtn.disabled = false; gradeBtn.textContent = 'Grade my answers';
+        status.replaceChildren(e.message, e.code === 'OLD_WORKER' ? updateInboxSteps() : '');
+      }
+    });
+  }
+
+  showMode(mode);
+
+  let selfRating = 0;
   const ratingRow = h('div', { class: 'rating' }, [1, 2, 3, 4, 5].map((n) => {
     const b = h('button', { class: 'btn choice' }, String(n));
     b.addEventListener('click', () => {
@@ -456,17 +615,24 @@ async function renderQuiz(docId, params) {
     h('p', { class: 'muted small' }, '1 = lost me, 5 = got all of it'),
     ratingRow, recall,
     h('button', { class: 'btn primary', onclick: async () => {
+      // Smart questions that were never graded count as a self-rating only.
+      const graded = result.mode === 'local' || result.extra.items;
+      const total = graded ? result.total : 0;
+      const score = graded ? result.score : 0;
       await db.put('quizzes', {
-        id: uid(), docId, at: Date.now(), score, total: questions.length,
-        questions: questions.length, selfRating, recall: recall.value.trim(), wpm: settings.wpm,
+        id: uid(), docId, at: Date.now(), score, total,
+        questions: total, selfRating, recall: recall.value.trim(), wpm: settings.wpm,
+        from, to, words: span, label, mode: result.mode, ...result.extra,
       });
-      toast(questions.length ? `Saved: ${score} of ${questions.length} right.` : 'Saved.');
-      navigate('#/stats');
+      const fresh = await db.get('docs', docId);
+      if (fresh) { fresh.lastCheckIndex = Math.max(fresh.lastCheckIndex ?? -1, to); await db.put('docs', fresh); }
+      toast(total ? `Saved: ${score} of ${total} right.` : 'Saved.');
+      navigate(back ? `#/${back}/${docId}` : '#/stats');
     } }, 'Save result')));
 }
 
 // ---------- Settings ----------
-async function renderSettings() {
+async function renderSettings(params = new URLSearchParams()) {
   const s = await getSettings();
   const page = h('div', { class: 'page' }, h('h1', {}, 'Settings'));
 
@@ -508,7 +674,10 @@ async function renderSettings() {
     num('Words highlighted (Guide)', 'guideChunk', 1, 8, 1),
     num('Skip buttons jump by', 'skipWords', 5, 50, 5, ' words'),
     check('Smart pauses (longer on punctuation, long words, new paragraphs)', 'smartPauses'),
-    check('Offer a comprehension check when I finish', 'quizAfterFinish')));
+    check('RSVP: red focus letter', 'rsvpRed'),
+    check('RSVP: guide marks above and below the red letter', 'rsvpTicks'),
+    check('Offer a comprehension check when I finish', 'quizAfterFinish'),
+    check('In books, pause at the end of each chapter and offer a check', 'chapterCheck')));
   page.append(h('section', { class: 'card' }, h('h2', {}, 'Look'),
     num('RSVP word size', 'fontSize', 24, 96, 2, ' px'),
     num('Guide text size', 'guideFontSize', 14, 48, 1, ' px'),
@@ -544,6 +713,8 @@ async function renderSettings() {
 
   // Safari inbox
   page.append(await inboxCard());
+  page.append(await aiCard());
+  if (params.get('focus') === 'ai') requestAnimationFrame(() => document.getElementById('ai')?.scrollIntoView());
 
   let persisted = false;
   try { persisted = navigator.storage && (await navigator.storage.persisted()); } catch (_) { /* ignore */ }
@@ -600,7 +771,7 @@ function renderHelp() {
       h('li', {}, 'Tap "Copy the script" below, then open the Shortcuts app.'),
       h('li', {}, 'Tap + (top right) to start a new shortcut.'),
       h('li', {}, 'Tap the search box at the bottom (Search Actions), type "javascript", and tap "Run JavaScript on Webpage".'),
-      h('li', {}, 'Tap inside the grey code box, select all the sample code, delete it, and paste.'),
+      h('li', {}, 'Tap inside the gray code box, select all the sample code, delete it, and paste.'),
       h('li', {}, 'Search again for "Copy to Clipboard" and tap it so it goes below the JavaScript action.'),
       h('li', {}, 'Tap the ⓘ / Details button (at the bottom, or in the menu under the shortcut name at the top). Turn on "Show in Share Sheet" and tap Done.'),
       h('li', {}, 'A new box appears at the top: "Receive … input from Share Sheet". Tap the blue words after "Receive", untick everything except "Safari web pages", and tap Done.'),
@@ -732,6 +903,71 @@ async function inboxCard() {
         urlIn, connectBtn, copyCode,
         h('button', { class: 'btn danger', onclick: async () => { await disconnectInbox(); toast('Inbox disconnected.'); route(); } }, 'Disconnect')));
   }
+  return card;
+}
+
+// ---------- Smart questions (Claude) ----------
+async function aiCard() {
+  const s = await getSettings();
+  const card = h('section', { class: 'card', id: 'ai' }, h('h2', {}, 'Smart questions (Claude)'),
+    h('p', { class: 'small' }, 'Claude writes 3 to 5 questions about what you just read, testing the main ideas and reasoning rather than single words. You answer in your own words, and Claude grades each answer and says briefly what you missed. Needs the internet and the Safari inbox. When you are offline, the quick check is used.'));
+
+  const check = h('input', { type: 'checkbox' });
+  check.checked = !!s.aiQuiz;
+  check.addEventListener('change', () => saveSettings({ aiQuiz: check.checked }));
+
+  const sel = h('select', { class: 'input' },
+    MODELS.map((m) => h('option', { value: m.id }, `${m.name} (${m.note})`)),
+    h('option', { value: 'custom' }, 'Other model (type its ID)'));
+  sel.value = s.aiModel || DEFAULT_MODEL;
+  const custom = h('input', { class: 'input', placeholder: 'Model ID, e.g. claude-haiku-5-5', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', value: s.aiModelCustom || '' });
+  const customRow = h('div', { class: 'small' }, custom,
+    h('p', { class: 'muted' }, 'For a newer model, copy its exact ID from Anthropic\'s models page (platform.claude.com/docs → Models overview). The cost estimate only knows the two models above.'));
+  const costNote = h('p', { class: 'muted small' });
+  const refresh = () => {
+    customRow.hidden = sel.value !== 'custom';
+    const m = sel.value === 'custom' ? (custom.value.trim() || '') : sel.value;
+    const parts = [1500, 5000, 40000].map((w) => `${w.toLocaleString()} words ≈ ${money(estimateCost(w, m))}`);
+    costNote.textContent = m && modelInfo(m).inPrice != null
+      ? `Approximate cost per check: ${parts.join(' · ')}.`
+      : 'Cost per check: unknown for this model. Your Claude Console shows actual usage.';
+  };
+  sel.addEventListener('change', () => { saveSettings({ aiModel: sel.value }); refresh(); });
+  custom.addEventListener('change', () => { saveSettings({ aiModelCustom: custom.value.trim() }); refresh(); });
+  refresh();
+
+  const spent = h('p', { class: 'muted small' }, `Spent on this phone so far: about ${money(s.aiSpent || 0)}. `,
+    h('a', { href: '#/settings?focus=ai', onclick: async (e) => { e.preventDefault(); await saveSettings({ aiSpent: 0 }); spent.textContent = 'Spent on this phone so far: about 0¢.'; } }, 'Reset'));
+
+  const testBtn = h('button', { class: 'btn' }, 'Test the setup');
+  const testOut = h('p', { class: 'small' });
+  testBtn.addEventListener('click', async () => {
+    testBtn.disabled = true; testOut.textContent = 'Asking Claude…';
+    try {
+      const fresh = await getSettings();
+      await testSetup(chosenModel(fresh));
+      testOut.replaceChildren(h('strong', {}, '✓ Working. '), `${modelInfo(chosenModel(fresh)).name} answered.`);
+    } catch (e) {
+      testOut.replaceChildren(e.message, e.code === 'OLD_WORKER' ? updateInboxSteps() : '');
+    } finally { testBtn.disabled = false; }
+  });
+
+  card.append(
+    h('label', { class: 'setting check' }, check, h('span', {}, 'Use Smart questions by default (you can switch on the check screen)')),
+    h('label', { class: 'setting stack' }, h('span', {}, 'Model'), sel), customRow, costNote,
+    h('p', { class: 'muted small' }, 'Prices (Anthropic, December 2026), per million tokens in / out: Haiku 5.5 $0.10 / $0.50 · Sonnet 5.5 $2 / $10. A million tokens is roughly 600,000 words.'),
+    spent, testBtn, testOut,
+    h('details', { class: 'small' }, h('summary', {}, 'Set up (once, on a computer, about 10 minutes)'),
+      h('ol', { class: 'small steps' },
+        h('li', {}, 'Go to platform.claude.com (the Claude Console) and sign in or sign up. API use is billed separately from a Claude chat subscription.'),
+        h('li', {}, 'Open Billing and buy $5 of credit, the minimum. Leave auto-reload off. Then $5 is the most you can ever be charged, and with Haiku that is over a thousand checks.'),
+        h('li', {}, 'Optional: if the Console offers a monthly spend limit (Settings → Limits), set one too.'),
+        h('li', {}, 'Open API keys → Create key. Name it speed-reader and copy the key. It is shown only once. Don\'t paste it anywhere except the next step.'),
+        h('li', {}, 'At dash.cloudflare.com open Workers → speed-reader-inbox → Settings → Variables and Secrets → Add. Choose Type: Secret, Variable name ANTHROPIC_API_KEY, paste the key as the Value, and tap Deploy.'),
+        h('li', {}, 'Update the inbox code (below) so it has the Smart questions route.'),
+        h('li', {}, 'Come back here and tap "Test the setup".')),
+      updateInboxSteps(),
+      h('p', { class: 'muted' }, 'The key lives only in Cloudflare as a hidden secret: not in this app, not on GitHub, and not in the Shortcut. Only requests carrying this phone\'s private inbox token can use it. If you ever worry about it, delete the key in the Claude Console; nothing else is affected.')));
   return card;
 }
 

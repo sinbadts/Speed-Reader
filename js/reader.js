@@ -50,6 +50,7 @@ export async function renderReader(root, docId, mode, navigate) {
     [1, 2, 3, 4, 5].map((n) => h('option', { value: n }, `${n} word${n > 1 ? 's' : ''}`)));
   const modeBtn = h('button', { class: 'chip' });
   const hasChapters = !!(doc.chapters && doc.chapters.length > 1);
+  let lastShown = doc.position || 0; // for spotting the end of a chapter during reading
   const GUIDE_WIDTHS = [100, 85, 70, 55];
   // Three remembered speeds. Each item keeps its own choice; books start on "Book", articles on "Easy".
   const PACES = [['easy', 'Easy'], ['book', 'Book'], ['dense', 'Dense']];
@@ -60,6 +61,7 @@ export async function renderReader(root, docId, mode, navigate) {
   paceSel.value = pace;
   const widthBtn = h('button', { class: 'chip', 'aria-label': 'Column width', onclick: () => cycleWidth() }, '↔');
   const stage = h('div', { class: 'stage' });
+  const checkBtn = h('button', { class: 'btn small check-btn', onclick: () => openCheck() }, '✓ Check');
   // Text size, adjustable while reading.
   const sizeBtn = h('button', { class: 'chip', 'aria-label': 'Text size', onclick: () => { sizePanel.hidden = !sizePanel.hidden; if (!sizePanel.hidden) syncSize(); } }, 'Aa');
   const sizeRange = h('input', { type: 'range', class: 'size-range', 'aria-label': 'Text size' });
@@ -69,12 +71,26 @@ export async function renderReader(root, docId, mode, navigate) {
   const widthValue = h('span', { class: 'size-value' });
   const widthRow = h('div', { class: 'size-row width-row' },
     h('span', { class: 'width-label small' }, 'Flash width'), widthRange, widthValue);
+  // RSVP look: the red letter and the small guide marks above and below it can be turned off.
+  const markToggle = (label, key) => {
+    const input = h('input', { type: 'checkbox' });
+    input.checked = settings[key] !== false;
+    input.addEventListener('change', () => { settings[key] = input.checked; applyMarks(); saveSettings({ [key]: input.checked }); });
+    return h('label', { class: 'mark-toggle small' }, input, h('span', {}, label));
+  };
+  const marksRow = h('div', { class: 'size-row marks-row' }, markToggle('Red letter', 'rsvpRed'), markToggle('Guide marks', 'rsvpTicks'));
+  function applyMarks() {
+    stage.classList.toggle('no-red', settings.rsvpRed === false);
+    stage.classList.toggle('no-ticks', settings.rsvpTicks === false);
+  }
+  applyMarks();
   const sizePanel = h('div', { class: 'size-panel', hidden: true },
     h('div', { class: 'size-row' },
       h('span', { class: 'size-a small-a', 'aria-hidden': 'true' }, 'A'), sizeRange, h('span', { class: 'size-a big-a', 'aria-hidden': 'true' }, 'A'),
       sizeValue,
       h('button', { class: 'btn small', onclick: () => { sizePanel.hidden = true; } }, 'Done')),
     widthRow,
+    marksRow,
     sizeNote);
 
   const top = h('header', { class: 'reader-top' },
@@ -103,7 +119,7 @@ export async function renderReader(root, docId, mode, navigate) {
         h('button', { class: 'ctl small', onclick: () => changeWpm(-25), 'aria-label': 'Slower' }, '−'),
         wpmLabel,
         h('button', { class: 'ctl small', onclick: () => changeWpm(25), 'aria-label': 'Faster' }, '+')),
-      h('div', { class: 'speed-group' }, paceSel, chunkSel)));
+      h('div', { class: 'speed-group' }, paceSel, chunkSel, checkBtn)));
 
   const wrap = h('div', { class: `reader mode-${mode}` }, top, sizePanel, stage, controls);
   root.append(wrap);
@@ -197,7 +213,7 @@ export async function renderReader(root, docId, mode, navigate) {
 
   // ----- RSVP text size -----
   // Use the chosen size. A word group that would spill off one side is slid sideways
-  // (the red letter moves off centre for that group); only a group wider than the
+  // (the red letter moves off center for that group); only a group wider than the
   // whole screen is shrunk.
   const measureCtx = document.createElement('canvas').getContext('2d');
   const ANCHOR = 0.35;
@@ -246,7 +262,7 @@ export async function renderReader(root, docId, mode, navigate) {
         size = Math.max(14, Math.floor(size * k));
         lw *= k; fw *= k; rw *= k;
       }
-      // The red letter sits ANCHOR of the way across (left of centre: most of a word
+      // The red letter sits ANCHOR of the way across (left of center: most of a word
       // comes after its red letter, so this leaves more room on the right).
       const W = wordBox.clientWidth;
       const x0 = (W - fw) * ANCHOR + fw / 2;
@@ -324,6 +340,8 @@ export async function renderReader(root, docId, mode, navigate) {
       onShow: (g) => {
         if (mode === 'rsvp') showRsvp(g); else showGuide(g);
         if (pacer) updateProgress();
+        if (pacer && pacer.playing) watchChapterEnd(g.start);
+        lastShown = g.start;
       },
       onStateChange: (playing) => {
         playBtn.textContent = playing ? '❚❚' : '▶';
@@ -435,6 +453,7 @@ export async function renderReader(root, docId, mode, navigate) {
     sizeValue.textContent = `${mode === 'rsvp' ? settings.fontSize : settings.guideFontSize}`;
     const auto = mode === 'rsvp' && (settings.chunk | 0) === 0;
     widthRow.hidden = !auto;
+    marksRow.hidden = mode !== 'rsvp';
     widthRange.value = settings.autoWidth || 60;
     widthValue.textContent = `${settings.autoWidth || 60}%`;
     sizeNote.textContent = mode !== 'rsvp' ? ''
@@ -504,6 +523,76 @@ export async function renderReader(root, docId, mode, navigate) {
     if (was) pacer.play();
   }
 
+  // ----- comprehension checks while reading -----
+  function chapterIndexAt(i) {
+    let c = 0;
+    doc.chapters.forEach((ch, k) => { if (ch.wordIndex <= i) c = k; });
+    return c;
+  }
+  // Books: when reading runs into a new chapter, pause and offer a check on the one just finished.
+  function watchChapterEnd(start) {
+    if (!settings.chapterCheck || !hasChapters) return;
+    if (start <= lastShown || start - lastShown > 12) return; // only normal reading, not jumps
+    const k = doc.chapters.findIndex((ch) => ch.wordIndex > lastShown && ch.wordIndex <= start);
+    if (k <= 0) return;
+    const prev = doc.chapters[k - 1];
+    if (doc.chapters[k].wordIndex - prev.wordIndex < 150) return; // skip tiny sections
+    setTimeout(async () => {
+      pacer.pause();
+      pacer.seek(doc.chapters[k].wordIndex);
+      updateContext();
+      const choice = await modal({
+        title: `End of ${prev.title}`,
+        body: 'Check how much you took in before going on?',
+        buttons: [
+          { label: 'Check this chapter', value: 'chapter', primary: true },
+          { label: 'Choose another range…', value: 'other' },
+          { label: 'Keep reading', value: 'go' },
+        ],
+      });
+      if (choice === 'chapter') goCheck(prev.wordIndex, doc.chapters[k].wordIndex - 1, prev.title);
+      else if (choice === 'other') openCheck();
+      else if (choice === 'go') pacer.play();
+    }, 0);
+  }
+
+  function goCheck(from, to, label) {
+    persist();
+    const q = new URLSearchParams({ from: String(from), to: String(to), label, back: mode === 'rsvp' ? 'read' : 'guide' });
+    navigate(`#/quiz/${docId}?${q}`);
+  }
+
+  async function openCheck() {
+    pacer.pause();
+    const pos = pacer.index;
+    const opts = [];
+    const fmt = (n) => `${n.toLocaleString()} words`;
+    const last = doc.lastCheckIndex;
+    if (last != null && last >= 0 && pos - last > 60) opts.push({ label: `Since your last check (${fmt(pos - last)})`, from: last + 1, to: pos, tag: 'Since last check' });
+    if (hasChapters) {
+      const c = chapterIndexAt(pos);
+      const ch = doc.chapters[c];
+      if (c > 0 && pos - ch.wordIndex < 150) {
+        const prev = doc.chapters[c - 1];
+        opts.push({ label: `${prev.title}, just finished (${fmt(ch.wordIndex - prev.wordIndex)})`, from: prev.wordIndex, to: ch.wordIndex - 1, tag: prev.title });
+      }
+      if (pos - ch.wordIndex > 60) opts.push({ label: `This chapter so far (${fmt(pos - ch.wordIndex)})`, from: ch.wordIndex, to: pos, tag: `${ch.title} (so far)` });
+    }
+    for (const n of [500, 1000, 2000, 5000, 10000]) {
+      if (pos >= n) opts.push({ label: `Last ${fmt(n)}`, from: pos - n + 1, to: pos, tag: `Last ${fmt(n)}` });
+    }
+    if (pos > 60 && pos < 10000) opts.push({ label: `Everything so far (${fmt(pos + 1)})`, from: 0, to: pos, tag: 'From the start' });
+    if (!opts.length) { toast('Read a little more first: a check needs at least a few sentences.', { ms: 2500 }); return; }
+    const choice = await modal({
+      title: 'Check your understanding',
+      body: h('p', { class: 'muted small' }, 'How far back should the questions go?'),
+      buttons: [...opts.map((o, k) => ({ label: o.label, value: k, primary: k === 0 })), { label: 'Cancel', value: null }],
+    });
+    if (choice === null || choice === undefined) return;
+    const o = opts[choice];
+    goCheck(o.from, o.to, o.tag);
+  }
+
   async function finished() {
     doc.finishedAt = Date.now();
     doc.position = words.length - 1;
@@ -515,7 +604,7 @@ export async function renderReader(root, docId, mode, navigate) {
       body: 'Want a quick comprehension check? It takes about a minute.',
       buttons: [{ label: 'Not now', value: false }, { label: 'Check me', value: true, primary: true }],
     });
-    if (answer) navigate(`#/quiz/${docId}?from=${session.startIndex}&to=${words.length - 1}`);
+    if (answer) navigate(`#/quiz/${docId}?from=${session.startIndex}&to=${words.length - 1}&label=${encodeURIComponent('Finished')}`);
   }
 
   // Cleanup when leaving the screen.
