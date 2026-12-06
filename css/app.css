@@ -230,3 +230,6 @@ details .btn { margin: 4px 6px 4px 0; }
 .size-value { min-width: 2.2em; text-align: right; font-variant-numeric: tabular-nums; }
 .size-note:empty { display: none; }
 .size-note { margin-top: 4px; }
+.size-row.width-row { margin-top: 6px; }
+.size-row[hidden] { display: none; }
+.width-label { color: var(--muted); white-space: nowrap; }

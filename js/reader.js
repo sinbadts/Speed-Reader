@@ -46,6 +46,7 @@ export async function renderReader(root, docId, mode, navigate) {
   const progressLabel = h('div', { class: 'progress-label' });
   const wpmLabel = h('span', { class: 'wpm-value' });
   const chunkSel = h('select', { 'aria-label': 'Words at a time' },
+    h('option', { value: 0, class: 'auto-opt' }, 'Auto width'),
     [1, 2, 3, 4, 5].map((n) => h('option', { value: n }, `${n} word${n > 1 ? 's' : ''}`)));
   const modeBtn = h('button', { class: 'chip' });
   const hasChapters = !!(doc.chapters && doc.chapters.length > 1);
@@ -64,11 +65,16 @@ export async function renderReader(root, docId, mode, navigate) {
   const sizeRange = h('input', { type: 'range', class: 'size-range', 'aria-label': 'Text size' });
   const sizeValue = h('span', { class: 'size-value' });
   const sizeNote = h('div', { class: 'muted small size-note' });
+  const widthRange = h('input', { type: 'range', class: 'size-range', min: 30, max: 95, step: 5, 'aria-label': 'Flash width' });
+  const widthValue = h('span', { class: 'size-value' });
+  const widthRow = h('div', { class: 'size-row width-row' },
+    h('span', { class: 'width-label small' }, 'Flash width'), widthRange, widthValue);
   const sizePanel = h('div', { class: 'size-panel', hidden: true },
     h('div', { class: 'size-row' },
       h('span', { class: 'size-a small-a', 'aria-hidden': 'true' }, 'A'), sizeRange, h('span', { class: 'size-a big-a', 'aria-hidden': 'true' }, 'A'),
       sizeValue,
       h('button', { class: 'btn small', onclick: () => { sizePanel.hidden = true; } }, 'Done')),
+    widthRow,
     sizeNote);
 
   const top = h('header', { class: 'reader-top' },
@@ -203,6 +209,24 @@ export async function renderReader(root, docId, mode, navigate) {
     wordBox.style.fontSize = rsvpSize + 'px';
   }
 
+  // "Auto width": add words while the group stays within a steady width
+  // (settings.autoWidth % of the screen, default 60), so each flash is about the same size.
+  function widthCount(i, n) {
+    const target = (wordBox.clientWidth - 8) * (settings.autoWidth || 60) / 100;
+    if (target <= 0) return 1;
+    measureCtx.font = fontAt(rsvpSize);
+    let text = words[i];
+    let c = 1;
+    for (let k = i + 1; k < i + n && k < words.length; k++) {
+      if (paraEnd[k - 1] || /[.!?…]["'’”)\]]*$/.test(words[k - 1])) break;
+      const next = `${text} ${words[k]}`;
+      if (measureCtx.measureText(next).width > target) break;
+      text = next;
+      c++;
+    }
+    return c;
+  }
+
   function showRsvp(g) {
     const parts = splitForDisplay(g.words);
     left.textContent = parts.left;
@@ -283,6 +307,8 @@ export async function renderReader(root, docId, mode, navigate) {
     wrap.className = `reader mode-${mode}`;
     widthBtn.hidden = mode !== 'guide';
     if (!sizePanel.hidden) syncSize();
+    chunkSel.querySelector('.auto-opt').hidden = mode !== 'rsvp';
+    chunkSel.querySelector('.auto-opt').disabled = mode !== 'rsvp';
     chunkSel.value = String(mode === 'rsvp' ? settings.chunk : settings.guideChunk);
     wpmLabel.textContent = `${settings.wpm} wpm`;
   }
@@ -309,7 +335,7 @@ export async function renderReader(root, docId, mode, navigate) {
       },
       onEnd: finished,
     });
-    pacer.limitGroup = (i, n) => (mode === 'guide' ? sameLineCount(i, n) : n);
+    pacer.limitGroup = (i, n, auto) => (mode === 'guide' ? sameLineCount(i, n) : auto ? widthCount(i, n) : n);
     if (mode === 'rsvp') fitRsvpSize();
     pacer.show();
     updateProgress();
@@ -346,6 +372,7 @@ export async function renderReader(root, docId, mode, navigate) {
   chunkSel.addEventListener('change', async () => {
     const n = Number(chunkSel.value);
     await saveSettings(mode === 'rsvp' ? { chunk: n } : { guideChunk: n });
+    if (!sizePanel.hidden) syncSize();
     if (mode === 'rsvp') fitRsvpSize();
     pacer.seek(pacer.index);
   });
@@ -406,8 +433,22 @@ export async function renderReader(root, docId, mode, navigate) {
   }
   function showSizeValue() {
     sizeValue.textContent = `${mode === 'rsvp' ? settings.fontSize : settings.guideFontSize}`;
-    sizeNote.textContent = mode === 'rsvp' ? 'Very long words shrink to fit the screen.' : '';
+    const auto = mode === 'rsvp' && (settings.chunk | 0) === 0;
+    widthRow.hidden = !auto;
+    widthRange.value = settings.autoWidth || 60;
+    widthValue.textContent = `${settings.autoWidth || 60}%`;
+    sizeNote.textContent = mode !== 'rsvp' ? ''
+      : auto ? 'Flash width is the share of the screen each flash fills. Bigger text means fewer words per flash.'
+        : 'Very long words shrink to fit the screen. Choose "Auto width" in the words menu to keep every flash about the same width.';
   }
+  let widthSaveTimer;
+  widthRange.addEventListener('input', () => {
+    settings.autoWidth = Number(widthRange.value);
+    widthValue.textContent = `${settings.autoWidth}%`;
+    pacer.seek(pacer.index);
+    clearTimeout(widthSaveTimer);
+    widthSaveTimer = setTimeout(() => saveSettings({ autoWidth: settings.autoWidth }), 400);
+  });
   let sizeSaveTimer;
   sizeRange.addEventListener('input', () => {
     const v = Number(sizeRange.value);
