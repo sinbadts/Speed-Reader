@@ -272,3 +272,8 @@ details .btn { margin: 4px 6px 4px 0; }
 
 /* Pull down to check for updates */
 .pull-bar { height: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 14px; transition: height .15s; }
+
+/* RSVP paused: page view */
+.guide-text.peek { z-index: 2; background: var(--bg); }
+.progress-label .chapter-name { opacity: .8; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.progress-label > div:first-child { white-space: normal; line-height: 1.3; }

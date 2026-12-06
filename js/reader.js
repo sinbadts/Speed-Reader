@@ -199,12 +199,12 @@ export async function renderReader(root, docId, mode, navigate) {
 
   // Keep the highlighted line at one fixed height (a third of the way down); the text scrolls under it.
   let lastLineTop = null;
-  function recenterGuide(smooth = false) {
+  function recenterGuide(smooth = false, at = 0.33) {
     const first = highlighted[0];
     if (!first) return;
     const box = guideBox.getBoundingClientRect();
     const rel = first.getBoundingClientRect().top - box.top;
-    const target = box.height * 0.33;
+    const target = box.height * at;
     const lineTop = guideBox.scrollTop + rel;
     if (Math.abs(rel - target) < 2 || (smooth && lineTop === lastLineTop)) return;
     lastLineTop = lineTop;
@@ -281,9 +281,40 @@ export async function renderReader(root, docId, mode, navigate) {
     left.style.transform = t; focal.style.transform = t; right.style.transform = t;
   }
 
+  // Optional: when RSVP pauses, show the page with the current word highlighted
+  // (settings.pausePage). Tap a word to move there; play goes back to RSVP.
+  let peeking = false;
+  function showPeek() {
+    const g = pacer.groupAt(pacer.index);
+    if (!peeking) {
+      guideBox.style.fontSize = settings.guideFontSize + 'px';
+      guideBox.style.setProperty('--gw', (settings.guideWidth || 100) + '%');
+      guideBox.classList.add('peek');
+      stage.append(guideBox);
+      guideRange = [0, -1];
+      peeking = true;
+    }
+    if (g.start < guideRange[0] || g.next - 1 > guideRange[1]) renderGuideWindow(g.start);
+    for (const s of highlighted) s.classList.remove('hl');
+    highlighted = [];
+    for (let k = g.start; k < g.next; k++) {
+      const s = guideBox.querySelector(`span[data-i="${k}"]`);
+      if (s) { s.classList.add('hl'); highlighted.push(s); }
+    }
+    recenterGuide(false, 0.45);
+  }
+  function hidePeek() {
+    if (!peeking) return;
+    peeking = false;
+    guideBox.classList.remove('peek');
+    guideBox.remove();
+  }
+
   function updateContext() {
-    if (mode !== 'rsvp') return;
-    if (pacer.playing) { context.hidden = true; return; }
+    if (mode !== 'rsvp') { hidePeek(); return; }
+    if (pacer.playing) { context.hidden = true; hidePeek(); return; }
+    if (settings.pausePage) { context.hidden = true; showPeek(); return; }
+    hidePeek();
     const i = pacer.index;
     const a = sentenceStart(words, i);
     let b = i;
@@ -299,13 +330,16 @@ export async function renderReader(root, docId, mode, navigate) {
     const i = pacer.index;
     progress.value = i;
     const pct = Math.round((i / Math.max(1, words.length - 1)) * 100);
-    const left = ((words.length - i) / settings.wpm) * 60000;
-    let chapter = '';
+    const mins = (n) => formatDuration((n / settings.wpm) * 60000);
     if (doc.chapters && doc.chapters.length > 1) {
-      const c = [...doc.chapters].reverse().find((ch) => ch.wordIndex <= i);
-      if (c) chapter = ` · ${c.title}`;
+      const k = doc.chapters.findLastIndex((ch) => ch.wordIndex <= i);
+      const c = doc.chapters[k];
+      const end = k >= 0 && k + 1 < doc.chapters.length ? doc.chapters[k + 1].wordIndex : words.length;
+      const line1 = c ? `${mins(end - i)} left in chapter · ${mins(words.length - i)} in book` : `${mins(words.length - i)} left in book`;
+      progressLabel.replaceChildren(h('div', {}, line1), h('div', { class: 'chapter-name' }, `${pct}%${c ? ` · ${c.title}` : ''}`));
+    } else {
+      progressLabel.textContent = `${pct}% · ${mins(words.length - i)} left`;
     }
-    progressLabel.textContent = `${pct}% · ${formatDuration(left)} left${chapter}`;
   }
 
   function buildStage() {
@@ -402,6 +436,7 @@ export async function renderReader(root, docId, mode, navigate) {
     pacer.destroy();
     carriedWords += pacer.wordsAdvanced;
     carriedMs += pacer.totalActiveMs();
+    hidePeek();
     mode = mode === 'rsvp' ? 'guide' : 'rsvp';
     doc.lastMode = mode;
     history.replaceState(null, '', `#/${mode === 'rsvp' ? 'read' : 'guide'}/${docId}`);
@@ -414,6 +449,7 @@ export async function renderReader(root, docId, mode, navigate) {
   stage.addEventListener('click', (e) => {
     const span = e.target.closest && e.target.closest('.guide-text span[data-i]');
     if (mode === 'guide' && span && !pacer.playing) { pacer.seek(Number(span.dataset.i)); return; }
+    if (mode === 'rsvp' && peeking && span && !pacer.playing) { pacer.seek(Number(span.dataset.i)); updateContext(); return; }
     if (mode === 'rsvp' && e.target.closest('.context span') && !pacer.playing) {
       const spans = [...context.querySelectorAll('span')];
       const k = spans.indexOf(e.target.closest('span'));
