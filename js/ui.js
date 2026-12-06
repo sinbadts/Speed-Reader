@@ -56,6 +56,7 @@ export const DEFAULT_SETTINGS = {
   smartPauses: true,
   fontSize: 44, // RSVP word size in px
   guideFontSize: 20,
+  pageFontSize: 16, // RSVP paused-page text size
   guideChunk: 3,
   guideWidth: 100, // guide-mode column width, % of screen
   theme: 'dark',

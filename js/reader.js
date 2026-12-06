@@ -73,6 +73,11 @@ export async function renderReader(root, docId, mode, navigate) {
   const widthValue = h('span', { class: 'size-value' });
   const widthRow = h('div', { class: 'size-row width-row' },
     h('span', { class: 'width-label small' }, 'Flash width'), widthRange, widthValue);
+  // Text size of the page shown while RSVP is paused (settings.pausePage), separate from the word size.
+  const pageRange = h('input', { type: 'range', class: 'size-range', min: 12, max: 32, step: 1, 'aria-label': 'Paused page text size' });
+  const pageValue = h('span', { class: 'size-value' });
+  const pageRow = h('div', { class: 'size-row width-row' },
+    h('span', { class: 'width-label small' }, 'Paused page'), pageRange, pageValue);
   // RSVP look: the red letter and the small guide marks above and below it can be turned off.
   const markToggle = (label, key) => {
     const input = h('input', { type: 'checkbox' });
@@ -120,6 +125,7 @@ export async function renderReader(root, docId, mode, navigate) {
       sizeValue,
       h('button', { class: 'btn small', onclick: () => { sizePanel.hidden = true; } }, 'Done')),
     widthRow,
+    pageRow,
     marksRow,
     boldRow,
     sizeNote);
@@ -346,7 +352,7 @@ export async function renderReader(root, docId, mode, navigate) {
   function showPeek() {
     const g = pacer.groupAt(pacer.index);
     if (!peeking) {
-      guideBox.style.fontSize = settings.guideFontSize + 'px';
+      guideBox.style.fontSize = (settings.pageFontSize || 16) + 'px';
       guideBox.style.setProperty('--gw', (settings.guideWidth || 100) + '%');
       guideBox.classList.add('peek');
       stage.append(guideBox);
@@ -552,6 +558,9 @@ export async function renderReader(root, docId, mode, navigate) {
     marksRow.hidden = mode !== 'rsvp';
     widthRange.value = settings.autoWidth || 60;
     widthValue.textContent = `${settings.autoWidth || 60}%`;
+    pageRow.hidden = mode !== 'rsvp' || !settings.pausePage;
+    pageRange.value = settings.pageFontSize || 16;
+    pageValue.textContent = `${settings.pageFontSize || 16}`;
     sizeNote.textContent = mode !== 'rsvp' ? ''
       : auto ? 'Flash width is the share of the screen each flash fills. Bigger text means fewer words per flash.'
         : 'Very long words shrink to fit the screen. Choose "Auto width" in the words menu to keep every flash about the same width.';
@@ -563,6 +572,14 @@ export async function renderReader(root, docId, mode, navigate) {
     pacer.seek(pacer.index);
     clearTimeout(widthSaveTimer);
     widthSaveTimer = setTimeout(() => saveSettings({ autoWidth: settings.autoWidth }), 400);
+  });
+  let pageSaveTimer;
+  pageRange.addEventListener('input', () => {
+    settings.pageFontSize = Number(pageRange.value);
+    pageValue.textContent = `${settings.pageFontSize}`;
+    if (peeking) { guideBox.style.fontSize = settings.pageFontSize + 'px'; recenterGuide(false, 0.45); }
+    clearTimeout(pageSaveTimer);
+    pageSaveTimer = setTimeout(() => saveSettings({ pageFontSize: settings.pageFontSize }), 400);
   });
   let sizeSaveTimer;
   sizeRange.addEventListener('input', () => {
