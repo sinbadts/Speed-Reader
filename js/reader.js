@@ -370,6 +370,8 @@ export async function renderReader(root, docId, mode, navigate) {
   const pageNav = h('div', { class: 'page-nav' },
     h('button', { class: 'chip', 'aria-label': 'Previous page', onclick: (e) => { e.stopPropagation(); turnPage(-1); } }, '▲'),
     h('button', { class: 'chip', 'aria-label': 'Next page', onclick: (e) => { e.stopPropagation(); turnPage(1); } }, '▼'));
+  // The page is plain text, one text node per paragraph (no span per word), so iOS selects
+  // words the way it does on any web page. Word positions are worked out from the text.
   function renderPage(start) {
     start = Math.max(0, Math.min(start, words.length - 1));
     let p = paraStart.length - 1;
@@ -378,40 +380,86 @@ export async function renderReader(root, docId, mode, navigate) {
     let k = start;
     let count = 0;
     while (k < words.length && count < 700) {
-      const end = p + 1 < paraStart.length ? paraStart[p + 1] : words.length;
+      const end = Math.min(p + 1 < paraStart.length ? paraStart[p + 1] : words.length, k + (700 - count));
       const para = document.createElement('p');
-      for (; k < end && count < 700; k++, count++) {
-        const sp = document.createElement('span');
-        sp.textContent = words[k];
-        sp.dataset.i = k;
-        para.append(sp, ' ');
-      }
+      para.dataset.start = k;
+      para.dataset.end = end;
+      para.textContent = words.slice(k, end).join(' ');
       frag.append(para);
+      count += end - k;
+      k = end;
       p++;
     }
     guideBox.replaceChildren(frag);
     guideBox.scrollTop = 0;
     // Keep only the words that fit on the screen.
-    const limit = guideBox.clientHeight - 52; // leave room for the ▲ ▼ buttons
-    const spans = guideBox.querySelectorAll('span[data-i]');
-    let lo = 0;
-    let hi = spans.length; // first span that doesn't fit
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      const sp = spans[mid];
-      if (sp.offsetTop + sp.offsetHeight > limit) hi = mid; else lo = mid + 1;
-    }
-    for (let j = spans.length - 1; j >= Math.max(lo, 1); j--) {
-      const sp = spans[j];
-      const para = sp.parentNode;
-      sp.nextSibling?.remove();
-      sp.remove();
-      if (!para.querySelector('span')) para.remove();
+    const limit = guideBox.getBoundingClientRect().top + guideBox.clientHeight - 52; // room for ▲ ▼
+    let last = start;
+    for (const para of [...guideBox.children]) {
+      const ps = Number(para.dataset.start);
+      const pe = Number(para.dataset.end);
+      if (para.getBoundingClientRect().bottom <= limit) { last = pe - 1; continue; }
+      // Find the first word in this paragraph that goes past the bottom.
+      const node = para.firstChild;
+      const offs = wordOffsets(ps, pe);
+      let lo = 0;
+      let hi = pe - ps;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        const r = document.createRange();
+        r.setStart(node, offs[mid]);
+        r.setEnd(node, offs[mid] + words[ps + mid].length);
+        if (r.getBoundingClientRect().bottom > limit) hi = mid; else lo = mid + 1;
+      }
+      let next = para.nextSibling;
+      while (next) { const n = next.nextSibling; next.remove(); next = n; }
+      if (lo === 0 && para !== guideBox.firstChild) { para.remove(); break; }
+      const keep = Math.max(lo, 1);
+      para.dataset.end = ps + keep;
+      para.textContent = words.slice(ps, ps + keep).join(' ');
+      last = ps + keep - 1;
+      break;
     }
     pageStart = start;
-    pageEnd = start + Math.max(lo, 1) - 1;
+    pageEnd = last;
     guideRange = [pageStart, pageEnd];
     highlighted = [];
+  }
+  // Character offset of each word inside its paragraph's text.
+  function wordOffsets(ps, pe) {
+    const offs = [];
+    let c = 0;
+    for (let j = ps; j < pe; j++) { offs.push(c); c += words[j].length + 1; }
+    return offs;
+  }
+  // Which word is at a screen point on the paused page (for tap to move).
+  function wordAtPoint(x, y) {
+    let node;
+    let offset;
+    if (document.caretRangeFromPoint) {
+      const r = document.caretRangeFromPoint(x, y);
+      if (!r) return null;
+      node = r.startContainer; offset = r.startOffset;
+    } else if (document.caretPositionFromPoint) {
+      const c = document.caretPositionFromPoint(x, y);
+      if (!c) return null;
+      node = c.offsetNode; offset = c.offset;
+    } else return null;
+    const para = (node.nodeType === 3 ? node.parentElement : node)?.closest('p[data-start]');
+    if (!para || !guideBox.contains(para)) return null;
+    // Character position within the whole paragraph (the highlight splits it into pieces).
+    let pos = 0;
+    const walker = document.createTreeWalker(para, NodeFilter.SHOW_TEXT);
+    for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+      if (t === node) { pos += offset; break; }
+      pos += t.textContent.length;
+    }
+    const ps = Number(para.dataset.start);
+    const pe = Number(para.dataset.end);
+    const offs = wordOffsets(ps, pe);
+    let j = 0;
+    while (j + 1 < offs.length && offs[j + 1] <= pos) j++;
+    return ps + j;
   }
   function pageStartFor(i) {
     let p = paraStart.length - 1;
@@ -430,13 +478,24 @@ export async function renderReader(root, docId, mode, navigate) {
     markPeek();
   }
   function markPeek() {
-    const g = pacer.groupAt(pacer.index);
-    for (const s of highlighted) s.classList.remove('hl');
-    highlighted = [];
-    for (let k = g.start; k < g.next; k++) {
-      const s = guideBox.querySelector(`span[data-i="${k}"]`);
-      if (s) { s.classList.add('hl'); highlighted.push(s); }
+    // Undo the old highlight: put the paragraph back to plain text.
+    for (const para of guideBox.querySelectorAll('p.has-hl')) {
+      para.classList.remove('has-hl');
+      para.textContent = words.slice(Number(para.dataset.start), Number(para.dataset.end)).join(' ');
     }
+    highlighted = [];
+    const g = pacer.groupAt(pacer.index);
+    const para = [...guideBox.querySelectorAll('p[data-start]')].find((x) => g.start >= Number(x.dataset.start) && g.start < Number(x.dataset.end));
+    if (!para) return;
+    const ps = Number(para.dataset.start);
+    const pe = Number(para.dataset.end);
+    const ge = Math.min(g.next, pe);
+    const before = words.slice(ps, g.start).join(' ');
+    const after = words.slice(ge, pe).join(' ');
+    const hl = h('span', { class: 'hl' }, words.slice(g.start, ge).join(' '));
+    para.replaceChildren(before ? before + ' ' : '', hl, after ? ' ' + after : '');
+    para.classList.add('has-hl');
+    highlighted = [hl];
   }
   // Re-fit the page when its box changes size (Aa panel opens or closes, rotation).
   let lastPageH = 0;
@@ -468,6 +527,7 @@ export async function renderReader(root, docId, mode, navigate) {
     if (!peeking) return;
     peeking = false;
     pageStart = null;
+    guideRange = [0, -1]; // Guide mode draws its own word-by-word page
     guideBox.classList.remove('peek');
     guideBox.remove();
     pageNav.remove();
@@ -657,7 +717,11 @@ export async function renderReader(root, docId, mode, navigate) {
     if (hadSelection) { hadSelection = false; window.getSelection().removeAllRanges(); return; }
     const span = e.target.closest && e.target.closest('.guide-text span[data-i]');
     if (mode === 'guide' && span && !pacer.playing) { pacer.seek(Number(span.dataset.i)); return; }
-    if (mode === 'rsvp' && peeking && span && !pacer.playing) { pacer.seek(Number(span.dataset.i)); updateContext(); return; }
+    if (mode === 'rsvp' && peeking && !pacer.playing && e.target.closest && e.target.closest('.guide-text.peek')) {
+      const i = wordAtPoint(e.clientX, e.clientY);
+      if (i !== null) { pacer.seek(i); updateContext(); }
+      return;
+    }
     if (mode === 'rsvp' && e.target.closest('.context span') && !pacer.playing) {
       const spans = [...context.querySelectorAll('span')];
       const k = spans.indexOf(e.target.closest('span'));
