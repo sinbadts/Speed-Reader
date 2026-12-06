@@ -55,6 +55,12 @@ In the app, open **Settings → Safari inbox**. It walks you through each step:
 
 **Updating the inbox code later.** When a new version needs it (for example the Books tab in v1.2.0), open **Settings → Safari inbox → Update the inbox code**, tap **Copy inbox code**, and paste it over the old code in Cloudflare's **Edit code**, then **Deploy**. Your phone stays connected and the Shortcut stays the same.
 
+### 4. Back up now and then
+
+iPhone can clear a web app's saved data if it goes unused for a few weeks. The app reminds you weekly. Tap **Back up now** (or **Settings → Save backup…**) and choose **Save to Files**. To restore, use **Settings → Restore from backup…**.
+
+---
+
 ### 5. Optional: Smart questions (Claude)
 
 Claude writes 3 to 5 comprehension questions about what you read and grades your typed answers. It costs a fraction of a cent per check with Claude Haiku 5.5. Setup takes about 10 minutes on a computer:
@@ -64,12 +70,6 @@ Claude writes 3 to 5 comprehension questions about what you read and grades your
 3. Update the inbox code (Settings → Safari inbox → Update the inbox code), then tap **Test the setup** in Settings → Smart questions.
 
 The key is kept only as a Cloudflare secret. It is never in this repository, the app or the Shortcut, and the worker uses it only for requests carrying the phone's private token. The model is picked in Settings (Haiku 5.5, Sonnet 5.5, or any model ID), so new models need no code change.
-
-### 4. Back up now and then
-
-iPhone can clear a web app's saved data if it goes unused for a few weeks. The app reminds you weekly. Tap **Back up now** (or **Settings → Save backup…**) and choose **Save to Files**. To restore, use **Settings → Restore from backup…**.
-
----
 
 ## For maintenance (technical notes)
 
