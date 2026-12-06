@@ -363,30 +363,114 @@ export async function renderReader(root, docId, mode, navigate) {
   // Optional: when RSVP pauses, show the page with the current word highlighted
   // (settings.pausePage). Tap a word to move there; play goes back to RSVP.
   let peeking = false;
-  function showPeek() {
-    const g = pacer.groupAt(pacer.index);
-    if (!peeking) {
-      guideBox.style.fontSize = (settings.pageFontSize || 16) + 'px';
-      guideBox.style.setProperty('--gw', (settings.guideWidth || 100) + '%');
-      guideBox.classList.add('peek');
-      stage.append(guideBox);
-      guideRange = [0, -1];
-      peeking = true;
+  // The paused page is a fixed page (no scrolling), like an e-reader: Safari's press-and-hold
+  // (Look Up) is unreliable inside a box the app scrolls. ▲ ▼ turn pages.
+  let pageStart = null;
+  let pageEnd = -1;
+  const pageNav = h('div', { class: 'page-nav' },
+    h('button', { class: 'chip', 'aria-label': 'Previous page', onclick: (e) => { e.stopPropagation(); turnPage(-1); } }, '▲'),
+    h('button', { class: 'chip', 'aria-label': 'Next page', onclick: (e) => { e.stopPropagation(); turnPage(1); } }, '▼'));
+  function renderPage(start) {
+    start = Math.max(0, Math.min(start, words.length - 1));
+    let p = paraStart.length - 1;
+    while (p > 0 && paraStart[p] > start) p--;
+    const frag = document.createDocumentFragment();
+    let k = start;
+    let count = 0;
+    while (k < words.length && count < 700) {
+      const end = p + 1 < paraStart.length ? paraStart[p + 1] : words.length;
+      const para = document.createElement('p');
+      for (; k < end && count < 700; k++, count++) {
+        const sp = document.createElement('span');
+        sp.textContent = words[k];
+        sp.dataset.i = k;
+        para.append(sp, ' ');
+      }
+      frag.append(para);
+      p++;
     }
-    if (g.start < guideRange[0] || g.next - 1 > guideRange[1]) renderGuideWindow(g.start);
+    guideBox.replaceChildren(frag);
+    guideBox.scrollTop = 0;
+    // Keep only the words that fit on the screen.
+    const limit = guideBox.clientHeight - 52; // leave room for the ▲ ▼ buttons
+    const spans = guideBox.querySelectorAll('span[data-i]');
+    let lo = 0;
+    let hi = spans.length; // first span that doesn't fit
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      const sp = spans[mid];
+      if (sp.offsetTop + sp.offsetHeight > limit) hi = mid; else lo = mid + 1;
+    }
+    for (let j = spans.length - 1; j >= Math.max(lo, 1); j--) {
+      const sp = spans[j];
+      const para = sp.parentNode;
+      sp.nextSibling?.remove();
+      sp.remove();
+      if (!para.querySelector('span')) para.remove();
+    }
+    pageStart = start;
+    pageEnd = start + Math.max(lo, 1) - 1;
+    guideRange = [pageStart, pageEnd];
+    highlighted = [];
+  }
+  function pageStartFor(i) {
+    let p = paraStart.length - 1;
+    while (p > 0 && paraStart[p] > i) p--;
+    renderPage(paraStart[p] || 0);
+    if (i <= pageEnd) return;
+    renderPage(sentenceStart(words, i));
+    if (i <= pageEnd) return;
+    renderPage(i);
+  }
+  function turnPage(dir) {
+    if (pageStart === null) return;
+    const n = pageEnd - pageStart + 1;
+    if (dir > 0 && pageEnd < words.length - 1) renderPage(pageEnd + 1);
+    else if (dir < 0 && pageStart > 0) renderPage(Math.max(0, pageStart - n));
+    markPeek();
+  }
+  function markPeek() {
+    const g = pacer.groupAt(pacer.index);
     for (const s of highlighted) s.classList.remove('hl');
     highlighted = [];
     for (let k = g.start; k < g.next; k++) {
       const s = guideBox.querySelector(`span[data-i="${k}"]`);
       if (s) { s.classList.add('hl'); highlighted.push(s); }
     }
-    recenterGuide(false, 0.45);
+  }
+  // Re-fit the page when its box changes size (Aa panel opens or closes, rotation).
+  let lastPageH = 0;
+  const pageResize = new ResizeObserver(() => {
+    if (!peeking || pageStart === null) return;
+    const hgt = guideBox.clientHeight;
+    if (Math.abs(hgt - lastPageH) < 2) return;
+    lastPageH = hgt;
+    const at = pacer.groupAt(pacer.index).start;
+    renderPage(pageStart);
+    if (at >= pageStart && at > pageEnd) pageStartFor(at);
+    markPeek();
+  });
+  pageResize.observe(guideBox);
+  function showPeek() {
+    const g = pacer.groupAt(pacer.index);
+    if (!peeking) {
+      guideBox.style.fontSize = (settings.pageFontSize || 16) + 'px';
+      guideBox.style.setProperty('--gw', (settings.guideWidth || 100) + '%');
+      guideBox.classList.add('peek');
+      stage.append(guideBox, pageNav);
+      pageStart = null;
+      peeking = true;
+    }
+    if (pageStart === null || g.start < pageStart || g.start > pageEnd) pageStartFor(g.start);
+    markPeek();
   }
   function hidePeek() {
     if (!peeking) return;
     peeking = false;
+    pageStart = null;
     guideBox.classList.remove('peek');
     guideBox.remove();
+    pageNav.remove();
   }
 
   function updateContext() {
@@ -635,7 +719,7 @@ export async function renderReader(root, docId, mode, navigate) {
   pageRange.addEventListener('input', () => {
     settings.pageFontSize = Number(pageRange.value);
     pageValue.textContent = `${settings.pageFontSize}`;
-    if (peeking) { guideBox.style.fontSize = settings.pageFontSize + 'px'; recenterGuide(false, 0.45); }
+    if (peeking) { guideBox.style.fontSize = settings.pageFontSize + 'px'; const at = pacer.groupAt(pacer.index).start; renderPage(pageStart); if (at >= pageStart && at > pageEnd) pageStartFor(at); markPeek(); }
     clearTimeout(pageSaveTimer);
     pageSaveTimer = setTimeout(() => saveSettings({ pageFontSize: settings.pageFontSize }), 400);
   });
@@ -926,6 +1010,7 @@ export async function renderReader(root, docId, mode, navigate) {
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('visibilitychange', onHidden);
     window.removeEventListener('resize', onResize);
+    pageResize.disconnect();
     document.body.classList.remove('reading');
     pacer.destroy();
     await persist();
