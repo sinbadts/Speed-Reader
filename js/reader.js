@@ -80,7 +80,13 @@ export async function renderReader(root, docId, mode, navigate) {
     input.addEventListener('change', () => { settings[key] = input.checked; applyMarks(); saveSettings({ [key]: input.checked }); });
     return h('label', { class: 'mark-toggle small' }, input, h('span', {}, label));
   };
-  const marksRow = h('div', { class: 'size-row marks-row' }, markToggle('Red letter', 'rsvpRed'), markToggle('Guide marks', 'rsvpTicks'));
+  const centerToggle = (() => {
+    const input = h('input', { type: 'checkbox' });
+    input.checked = !!settings.rsvpCenter;
+    input.addEventListener('change', () => { settings.rsvpCenter = input.checked; saveSettings({ rsvpCenter: input.checked }); pacer.show(); });
+    return h('label', { class: 'mark-toggle small' }, input, h('span', {}, 'Center words'));
+  })();
+  const marksRow = h('div', { class: 'size-row marks-row' }, markToggle('Red letter', 'rsvpRed'), markToggle('Guide marks', 'rsvpTicks'), centerToggle);
   function applyMarks() {
     stage.classList.toggle('no-red', settings.rsvpRed === false);
     stage.classList.toggle('no-ticks', settings.rsvpTicks === false);
@@ -272,10 +278,13 @@ export async function renderReader(root, docId, mode, navigate) {
       const rightSpace = W - x0 - 4;
       const leftNeed = lw + fw / 2;
       const rightNeed = rw + fw / 2;
-      if (rightNeed > rightSpace) shift = -(rightNeed - rightSpace);
+      if (settings.rsvpCenter) {
+        // "Center the chunk": the whole group sits in the middle; the red letter moves within it.
+        shift = (W - (lw + fw + rw)) / 2 + lw + fw / 2 - x0;
+      } else if (rightNeed > rightSpace) shift = -(rightNeed - rightSpace);
       else if (leftNeed > leftSpace) shift = leftNeed - leftSpace;
       // Keep the little guide marks over the red letter.
-      const tickX = wordBox.offsetLeft + x0;
+      const tickX = wordBox.offsetLeft + x0 + shift;
       for (const t of ticks) t.style.left = `${tickX}px`;
     }
     wordBox.style.fontSize = size + 'px';
