@@ -495,7 +495,12 @@ export async function renderReader(root, docId, mode, navigate) {
     pacer.seek(pacer.index);
   });
   progress.addEventListener('input', () => { pacer.seek(Number(progress.value)); updateContext(); });
-  playBtn.addEventListener('click', () => pacer.toggle());
+  // Play/pause started by the reader (button, tap, space). Starting play closes the Aa panel.
+  function userToggle() {
+    pacer.toggle();
+    if (pacer.playing) sizePanel.hidden = true;
+  }
+  playBtn.addEventListener('click', userToggle);
   modeBtn.addEventListener('click', async () => {
     const i = pacer.index;
     const was = pacer.playing;
@@ -512,7 +517,15 @@ export async function renderReader(root, docId, mode, navigate) {
     if (was) pacer.play();
   });
 
+  // A word selected for Look Up: the next tap only clears the selection (the tap itself
+  // clears it before 'click' fires, so remember it at pointerdown).
+  let hadSelection = false;
+  stage.addEventListener('pointerdown', () => {
+    const sel = window.getSelection && window.getSelection();
+    hadSelection = !!(sel && !sel.isCollapsed && String(sel).trim());
+  }, true);
   stage.addEventListener('click', (e) => {
+    if (hadSelection) { hadSelection = false; window.getSelection().removeAllRanges(); return; }
     const span = e.target.closest && e.target.closest('.guide-text span[data-i]');
     if (mode === 'guide' && span && !pacer.playing) { pacer.seek(Number(span.dataset.i)); return; }
     if (mode === 'rsvp' && peeking && span && !pacer.playing) { pacer.seek(Number(span.dataset.i)); updateContext(); return; }
@@ -523,12 +536,12 @@ export async function renderReader(root, docId, mode, navigate) {
       if (k >= 0) { pacer.seek(a + k); updateContext(); }
       return;
     }
-    pacer.toggle();
+    userToggle();
   });
 
   function onKey(e) {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
-    if (e.key === ' ') { e.preventDefault(); pacer.toggle(); }
+    if (e.key === ' ') { e.preventDefault(); userToggle(); }
     else if (e.key === 'ArrowLeft') jump(-settings.skipWords);
     else if (e.key === 'ArrowRight') jump(settings.skipWords);
     else if (e.key === 'ArrowUp') { e.preventDefault(); changeWpm(25); }
