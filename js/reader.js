@@ -71,12 +71,26 @@ export async function renderReader(root, docId, mode, navigate) {
   const widthValue = h('span', { class: 'size-value' });
   const widthRow = h('div', { class: 'size-row width-row' },
     h('span', { class: 'width-label small' }, 'Flash width'), widthRange, widthValue);
+  // RSVP look: the red letter and the small guide marks above and below it can be turned off.
+  const markToggle = (label, key) => {
+    const input = h('input', { type: 'checkbox' });
+    input.checked = settings[key] !== false;
+    input.addEventListener('change', () => { settings[key] = input.checked; applyMarks(); saveSettings({ [key]: input.checked }); });
+    return h('label', { class: 'mark-toggle small' }, input, h('span', {}, label));
+  };
+  const marksRow = h('div', { class: 'size-row marks-row' }, markToggle('Red letter', 'rsvpRed'), markToggle('Guide marks', 'rsvpTicks'));
+  function applyMarks() {
+    stage.classList.toggle('no-red', settings.rsvpRed === false);
+    stage.classList.toggle('no-ticks', settings.rsvpTicks === false);
+  }
+  applyMarks();
   const sizePanel = h('div', { class: 'size-panel', hidden: true },
     h('div', { class: 'size-row' },
       h('span', { class: 'size-a small-a', 'aria-hidden': 'true' }, 'A'), sizeRange, h('span', { class: 'size-a big-a', 'aria-hidden': 'true' }, 'A'),
       sizeValue,
       h('button', { class: 'btn small', onclick: () => { sizePanel.hidden = true; } }, 'Done')),
     widthRow,
+    marksRow,
     sizeNote);
 
   const top = h('header', { class: 'reader-top' },
@@ -439,6 +453,7 @@ export async function renderReader(root, docId, mode, navigate) {
     sizeValue.textContent = `${mode === 'rsvp' ? settings.fontSize : settings.guideFontSize}`;
     const auto = mode === 'rsvp' && (settings.chunk | 0) === 0;
     widthRow.hidden = !auto;
+    marksRow.hidden = mode !== 'rsvp';
     widthRange.value = settings.autoWidth || 60;
     widthValue.textContent = `${settings.autoWidth || 60}%`;
     sizeNote.textContent = mode !== 'rsvp' ? ''

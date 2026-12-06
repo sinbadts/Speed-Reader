@@ -12,7 +12,7 @@ import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js
 import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.8.0';
+export const APP_VERSION = '1.8.1';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -674,6 +674,8 @@ async function renderSettings(params = new URLSearchParams()) {
     num('Words highlighted (Guide)', 'guideChunk', 1, 8, 1),
     num('Skip buttons jump by', 'skipWords', 5, 50, 5, ' words'),
     check('Smart pauses (longer on punctuation, long words, new paragraphs)', 'smartPauses'),
+    check('RSVP: red focus letter', 'rsvpRed'),
+    check('RSVP: guide marks above and below the red letter', 'rsvpTicks'),
     check('Offer a comprehension check when I finish', 'quizAfterFinish'),
     check('In books, pause at the end of each chapter and offer a check', 'chapterCheck')));
   page.append(h('section', { class: 'card' }, h('h2', {}, 'Look'),

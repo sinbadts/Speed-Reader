@@ -262,3 +262,10 @@ details .btn { margin: 4px 6px 4px 0; }
 .grade-2 strong { color: var(--good, #2e9d57); }
 .grade-1 strong { color: var(--warn, #c98a12); }
 .grade-0 strong { color: var(--bad, #d0453b); }
+
+/* RSVP look toggles */
+.stage.no-red .w-focal { color: inherit; }
+.stage.no-ticks .tick { display: none; }
+.marks-row { gap: 18px; flex-wrap: wrap; }
+.mark-toggle { display: inline-flex; align-items: center; gap: 6px; }
+.mark-toggle input { width: 20px; height: 20px; accent-color: var(--accent); }
