@@ -117,7 +117,8 @@ body.reading { padding-bottom: 0; }
 .tick { position: absolute; left: 50%; width: 2px; height: 14px; background: var(--muted); transform: translateX(-1px); }
 .tick.top { top: 0; }
 .tick.bottom { bottom: 0; }
-.context { margin: 20px 18px 0; text-align: center; color: var(--muted); font-size: 17px; line-height: 1.5; user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; }
+.context { margin: 20px 18px 0; text-align: center; color: var(--muted); font-size: 17px; line-height: 1.5; }
+.context, .context span { user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; }
 .context .cur { color: var(--text); background: var(--hl); border-radius: 4px; padding: 0 2px; }
 .hint { position: absolute; bottom: 14px; left: 0; right: 0; text-align: center; color: var(--muted); font-size: 14px; }
 .reader.playing .reader-bottom { opacity: .35; transition: opacity .3s; }
@@ -274,7 +275,9 @@ details .btn { margin: 4px 6px 4px 0; }
 .pull-bar { height: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 14px; transition: height .15s; }
 
 /* RSVP paused: page view */
-.guide-text.peek { z-index: 2; background: var(--bg); user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; }
+.guide-text.peek { z-index: 2; background: var(--bg); }
+/* While paused, page text can be selected (press and hold a word → Look Up), in RSVP and Guide. */
+.reader:not(.playing) .guide-text, .reader:not(.playing) .guide-text span { user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; }
 .progress-label .chapter-name { opacity: .8; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .progress-label > div:first-child { white-space: normal; line-height: 1.3; }
 
