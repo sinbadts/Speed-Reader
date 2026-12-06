@@ -277,3 +277,22 @@ details .btn { margin: 4px 6px 4px 0; }
 .guide-text.peek { z-index: 2; background: var(--bg); }
 .progress-label .chapter-name { opacity: .8; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .progress-label > div:first-child { white-space: normal; line-height: 1.3; }
+
+/* Contents / Bookmarks / Search / Summary panel */
+.panel .segs { display: flex; gap: 4px; background: var(--surface2); border-radius: 10px; padding: 3px; margin-bottom: 10px; }
+.panel .seg { flex: 1; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 14px; padding: 7px 2px; border-radius: 8px; cursor: pointer; }
+.panel .seg.selected { background: var(--bg); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+.panel-body { display: grid; gap: 8px; }
+.panel-body .chapter-list { max-height: 52vh; }
+.chapter-row { display: flex; align-items: stretch; gap: 4px; }
+.chapter-row > .chapter { flex: 1; min-width: 0; }
+.chapter-row.current > .chapter { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.chapter { display: flex; align-items: center; gap: 8px; }
+.chapter .ch-title { flex: 1; min-width: 0; }
+.chapter .ch-pct { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.chapter.sub { padding: 8px 10px; font-size: 15px; }
+.chapter-subs { display: grid; gap: 4px; }
+.chapter-subs[hidden] { display: none; }
+.ch-toggle { width: 40px; border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 10px; font-size: 18px; cursor: pointer; }
+.panel mark { background: var(--hl); color: inherit; border-radius: 3px; padding: 0 2px; }
+.summary ul { margin: 6px 0; }

@@ -1,6 +1,7 @@
 // Reading screen: RSVP mode and Guide mode share one engine (Pacer).
 import { db, uid } from './db.js';
-import { tokenize, sentenceStart, formatDuration } from './text.js';
+import { tokenize, sentenceStart, formatDuration, docKind } from './text.js';
+import { chosenModel, modelInfo, estimateSummaryCost, summarize, money } from './ai.js';
 import { Pacer, splitForDisplay } from './rsvp.js';
 import { h, modal, toast, getSettings, saveSettings, getPaces } from './ui.js';
 
@@ -50,6 +51,7 @@ export async function renderReader(root, docId, mode, navigate) {
     [1, 2, 3, 4, 5].map((n) => h('option', { value: n }, `${n} word${n > 1 ? 's' : ''}`)));
   const modeBtn = h('button', { class: 'chip' });
   const hasChapters = !!(doc.chapters && doc.chapters.length > 1);
+  const topChapters = hasChapters ? doc.chapters.filter((c) => !c.depth) : [];
   let lastShown = doc.position || 0; // for spotting the end of a chapter during reading
   const GUIDE_WIDTHS = [100, 85, 70, 55];
   // Three remembered speeds. Each item keeps its own choice; books start on "Book", articles on "Easy".
@@ -99,7 +101,7 @@ export async function renderReader(root, docId, mode, navigate) {
     sizeBtn,
     widthBtn,
     modeBtn,
-    hasChapters ? h('button', { class: 'chip', onclick: showChapters, 'aria-label': 'Chapters' }, '☰') : null);
+    h('button', { class: 'chip', onclick: () => showPanel(), 'aria-label': hasChapters ? 'Contents, bookmarks and search' : 'Bookmarks and search' }, '☰'));
 
   const controls = h('footer', { class: 'reader-bottom' },
     progress,
@@ -331,10 +333,11 @@ export async function renderReader(root, docId, mode, navigate) {
     progress.value = i;
     const pct = Math.round((i / Math.max(1, words.length - 1)) * 100);
     const mins = (n) => formatDuration((n / settings.wpm) * 60000);
-    if (doc.chapters && doc.chapters.length > 1) {
-      const k = doc.chapters.findLastIndex((ch) => ch.wordIndex <= i);
-      const c = doc.chapters[k];
-      const end = k >= 0 && k + 1 < doc.chapters.length ? doc.chapters[k + 1].wordIndex : words.length;
+    if (hasChapters) {
+      // "Chapter" here means a top-level entry; sub-sections (I, II, III…) don't reset the count.
+      const k = topChapters.findLastIndex((ch) => ch.wordIndex <= i);
+      const c = topChapters[k];
+      const end = k >= 0 && k + 1 < topChapters.length ? topChapters[k + 1].wordIndex : words.length;
       const line1 = c ? `${mins(end - i)} left in chapter · ${mins(words.length - i)} in book` : `${mins(words.length - i)} left in book`;
       progressLabel.replaceChildren(h('div', {}, line1), h('div', { class: 'chapter-name' }, `${pct}%${c ? ` · ${c.title}` : ''}`));
     } else {
@@ -545,16 +548,156 @@ export async function renderReader(root, docId, mode, navigate) {
     toast(chs[target].title, { ms: 1200 });
   }
 
-  async function showChapters() {
+  // ----- Contents / Bookmarks / Search / Summary panel -----
+  const pctOf = (i) => `${Math.round((i / Math.max(1, words.length - 1)) * 100)}%`;
+  const chapterTitleAt = (i) => (hasChapters ? topChapters.findLast((c) => c.wordIndex <= i)?.title || '' : '');
+  const snippet = (i, before = 0, n = 12) => words.slice(Math.max(0, i - before), i + n).join(' ');
+  let lastPanelTab = null;
+  let lastSearch = '';
+  async function showPanel(tab) {
     const was = pacer.playing;
     pacer.pause();
-    let cur = 0;
-    doc.chapters.forEach((c, k) => { if (c.wordIndex <= pacer.index) cur = k; });
-    const list = h('div', { class: 'chapter-list' }, doc.chapters.map((c, k) =>
-      h('button', { class: k === cur ? 'chapter current' : 'chapter', onclick: () => { pacer.seek(c.wordIndex); updateContext(); document.querySelector('.modal-backdrop')?.click(); } },
-        c.title)));
-    const shown = modal({ title: 'Jump to chapter', body: list, buttons: [{ label: 'Cancel', value: null }] });
-    list.children[cur]?.scrollIntoView({ block: 'center' });
+    const isArticle = docKind({ ...doc, wordCount: words.length }) === 'article';
+    const tabs = [
+      hasChapters && ['contents', 'Contents'],
+      ['bookmarks', 'Bookmarks'],
+      ['search', 'Search'],
+      isArticle && ['summary', 'Summary'],
+    ].filter(Boolean);
+    let current = tab || (tabs.some(([k]) => k === lastPanelTab) ? lastPanelTab : tabs[0][0]);
+    const body = h('div', { class: 'panel-body' });
+    const tabBtns = tabs.map(([k, label]) => {
+      const b = h('button', { class: 'seg' }, label);
+      b.addEventListener('click', () => { current = k; draw(); });
+      b.dataset.k = k;
+      return b;
+    });
+    const go = (i) => { pacer.seek(i); updateContext(); document.querySelector('.modal-backdrop')?.click(); };
+    function draw() {
+      lastPanelTab = current;
+      tabBtns.forEach((b) => b.classList.toggle('selected', b.dataset.k === current));
+      body.replaceChildren();
+      if (current === 'contents') drawContents();
+      else if (current === 'bookmarks') drawBookmarks();
+      else if (current === 'search') drawSearch();
+      else drawSummary();
+    }
+
+    function drawContents() {
+      const list = h('div', { class: 'chapter-list' });
+      const here = pacer.index;
+      let curTop = -1, curAny = -1;
+      doc.chapters.forEach((c, k) => { if (c.wordIndex <= here) { curAny = k; if (!c.depth) curTop = k; } });
+      // Group sub-sections under their chapter; the current chapter starts open.
+      const groups = [];
+      doc.chapters.forEach((c, k) => {
+        if (!c.depth || !groups.length) groups.push({ k, c, subs: [] });
+        else groups[groups.length - 1].subs.push({ k, c });
+      });
+      for (const g of groups) {
+        const open = g.k === curTop || g.subs.some((x) => x.k === curAny);
+        const row = h('div', { class: `chapter-row${g.k === curTop || g.k === curAny ? ' current' : ''}` },
+          h('button', { class: 'chapter', onclick: () => go(g.c.wordIndex) },
+            h('span', { class: 'ch-title' }, g.c.title), h('span', { class: 'ch-pct' }, pctOf(g.c.wordIndex))));
+        const subBox = h('div', { class: 'chapter-subs', hidden: !open },
+          g.subs.map((x) => h('button', { class: `chapter sub${x.k === curAny ? ' current' : ''}`, style: `margin-left:${(x.c.depth || 1) * 14}px`, onclick: () => go(x.c.wordIndex) },
+            h('span', { class: 'ch-title' }, x.c.title), h('span', { class: 'ch-pct' }, pctOf(x.c.wordIndex)))));
+        if (g.subs.length) {
+          const tog = h('button', { class: 'ch-toggle', 'aria-label': 'Show sections' }, open ? '⌄' : '›');
+          tog.addEventListener('click', () => { subBox.hidden = !subBox.hidden; tog.textContent = subBox.hidden ? '›' : '⌄'; });
+          row.append(tog);
+        }
+        list.append(row, subBox);
+      }
+      body.append(list);
+      requestAnimationFrame(() => list.querySelector('.chapter.sub.current, .chapter-row.current')?.scrollIntoView({ block: 'center' }));
+    }
+
+    function drawBookmarks() {
+      const marks = (doc.bookmarks || []).slice().sort((a, b) => a.i - b.i);
+      const addBtn = h('button', { class: 'btn primary' }, '＋ Bookmark this spot');
+      addBtn.addEventListener('click', async () => {
+        const i = pacer.index;
+        doc.bookmarks = (doc.bookmarks || []).filter((m) => Math.abs(m.i - i) > 3);
+        doc.bookmarks.push({ i, at: Date.now() });
+        await persist();
+        toast('Bookmarked.');
+        draw();
+      });
+      body.append(addBtn);
+      if (!marks.length) { body.append(h('p', { class: 'muted small' }, 'No bookmarks yet. Pause where you want one and tap the button above.')); return; }
+      body.append(h('div', { class: 'chapter-list' }, marks.map((m) => {
+        const del = h('button', { class: 'ch-toggle', 'aria-label': 'Delete bookmark' }, '✕');
+        del.addEventListener('click', async () => { doc.bookmarks = doc.bookmarks.filter((x) => x !== m && !(x.i === m.i && x.at === m.at)); await persist(); draw(); });
+        return h('div', { class: 'chapter-row' },
+          h('button', { class: 'chapter', onclick: () => go(m.i) },
+            h('span', { class: 'ch-title' }, h('span', { class: 'small muted' }, `${pctOf(m.i)}${chapterTitleAt(m.i) ? ` · ${chapterTitleAt(m.i)}` : ''}`), h('br'), `“${snippet(m.i)}…”`)),
+          del);
+      })));
+    }
+
+    function drawSearch() {
+      const input = h('input', { class: 'input', type: 'search', placeholder: 'Find words in this text', value: lastSearch, autocapitalize: 'off' });
+      const out = h('div', { class: 'chapter-list' });
+      const note = h('p', { class: 'muted small' });
+      const run = () => {
+        const q = input.value.trim().toLowerCase();
+        lastSearch = input.value;
+        out.replaceChildren(); note.textContent = '';
+        if (q.length < 2) return;
+        const qWords = q.split(/\s+/);
+        const clean = (w) => w.toLowerCase().replace(/[^\p{L}\p{N}'’-]+/gu, '');
+        const hits = [];
+        for (let i = 0; i < words.length && hits.length < 200; i++) {
+          if (!clean(words[i]).includes(clean(qWords[0]))) continue;
+          let ok = true;
+          for (let k = 1; k < qWords.length && ok; k++) ok = clean(words[i + k] || '').includes(clean(qWords[k]));
+          if (ok) hits.push(i);
+        }
+        note.textContent = hits.length ? `${hits.length >= 200 ? '200+' : hits.length} found` : 'Not found.';
+        out.append(...hits.map((i) => h('button', { class: 'chapter', onclick: () => go(i) },
+          h('span', { class: 'ch-title' }, h('span', { class: 'small muted' }, `${pctOf(i)}${chapterTitleAt(i) ? ` · ${chapterTitleAt(i)}` : ''}`), h('br'),
+            `…${snippet(i, 5, 0)} `, h('mark', {}, words.slice(i, i + qWords.length).join(' ')), ` ${snippet(i + qWords.length, 0, 6)}…`))));
+      };
+      let t;
+      input.addEventListener('input', () => { clearTimeout(t); t = setTimeout(run, 250); });
+      body.append(input, note, out);
+      run();
+      setTimeout(() => input.focus(), 50);
+    }
+
+    function drawSummary() {
+      const box = h('div', { class: 'summary' });
+      const model = chosenModel(settings);
+      const show = (s) => {
+        box.replaceChildren(h('p', {}, s.summary),
+          s.points.length ? h('ul', { class: 'small steps' }, s.points.map((pt) => h('li', {}, pt))) : '',
+          h('p', { class: 'muted small' }, `By ${modelInfo(s.model).name}${s.cost ? `, cost about ${money(s.cost)}` : ''}. `,
+            h('a', { href: '#', onclick: (e) => { e.preventDefault(); ask(); } }, 'Redo')));
+      };
+      const ask = async () => {
+        box.replaceChildren(h('p', { class: 'muted' }, `Claude is reading the article… (${modelInfo(model).name})`));
+        try {
+          const passage = words.slice(-40000).join(' ');
+          doc.summary = await summarize({ passage, title: doc.title, model });
+          await persist();
+          if (current === 'summary') show(doc.summary);
+        } catch (e) {
+          box.replaceChildren(h('p', {}, e.message), h('p', { class: 'small' }, h('a', { href: '#/settings?focus=ai' }, 'Settings → Smart questions')));
+        }
+      };
+      if (doc.summary) show(doc.summary);
+      else {
+        const est = estimateSummaryCost(words.length, model);
+        box.append(h('p', { class: 'small' }, 'Claude reads the whole article and gives you a short summary and the key points. Handy before reading, to know what to look for, or after, to check what you took in.'),
+          h('button', { class: 'btn primary', onclick: ask }, `Summarize with Claude${est != null ? ` (about ${money(est)})` : ''}`),
+          settings.inboxConnected ? '' : h('p', { class: 'muted small' }, 'Needs the Safari inbox and a Claude key. See Settings → Smart questions.'));
+      }
+      body.append(box);
+    }
+
+    draw();
+    const shown = modal({ title: doc.title, body: h('div', { class: 'panel' }, tabs.length > 1 ? h('div', { class: 'segs' }, tabBtns) : '', body), buttons: [{ label: 'Close', value: null }] });
     await shown;
     if (was) pacer.play();
   }
