@@ -679,7 +679,7 @@ async function renderSettings(params = new URLSearchParams()) {
     num('Skip buttons jump by', 'skipWords', 5, 50, 5, ' words'),
     check('Smart pauses (longer on punctuation, long words, new paragraphs)', 'smartPauses'),
     check('RSVP: when paused, show the whole page with your place highlighted (tap a word to move there; play returns to RSVP)', 'pausePage'),
-    check('RSVP: center the words on screen (the red letter moves with each flash) instead of keeping the red letter in one place', 'rsvpCenter'),
+    check('RSVP: center the words (the red letter stays in one spot, placed so a typical flash for your words-at-a-time setting sits in the middle)', 'rsvpCenter'),
     check('RSVP: red focus letter', 'rsvpRed'),
     check('RSVP: guide marks above and below the red letter', 'rsvpTicks'),
     check('Offer a comprehension check when I finish', 'quizAfterFinish'),
