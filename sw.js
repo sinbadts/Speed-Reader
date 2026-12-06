@@ -1,6 +1,6 @@
 // Service worker: keeps a copy of the app on the phone so it works offline.
 // Bump VERSION whenever any app file changes, so phones pick up the new version.
-const VERSION = 'v1.11.0';
+const VERSION = 'v1.11.3';
 const CACHE = `speed-reader-${VERSION}`;
 const FILES = [
   './',
@@ -31,7 +31,9 @@ const FILES = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)));
+  // cache: 'reload' skips the browser's own short-term cache, so a new version never
+  // stores an old copy of a file (GitHub Pages lets browsers keep files for 10 minutes).
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))));
 });
 
 self.addEventListener('activate', (event) => {

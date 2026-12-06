@@ -12,7 +12,7 @@ import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js
 import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.11.0';
+export const APP_VERSION = '1.11.3';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -754,8 +754,9 @@ async function renderSettings(params = new URLSearchParams()) {
   const upd = h('button', { class: 'btn small' }, 'Check for updates');
   upd.addEventListener('click', async () => {
     upd.disabled = true; upd.textContent = 'Checking…';
-    const r = await checkForUpdate();
-    upd.textContent = r === 'ready' ? 'Update ready: tap Update below' : r === 'offline' ? 'Offline: could not check' : `Up to date (version ${APP_VERSION})`;
+    let r = 'offline';
+    try { r = await checkForUpdate(); } catch (_) { /* shown as offline */ }
+    upd.textContent = updateMessage(r);
     setTimeout(() => { upd.disabled = false; upd.textContent = 'Check for updates'; }, 3000);
   });
   page.append(h('p', { class: 'center' }, upd),
@@ -1054,17 +1055,28 @@ async function checkForUpdate() {
   lastCheck = Date.now();
   if (!swReg) return 'current';
   if (swReg.waiting) { offerUpdate(swReg.waiting); return 'ready'; }
-  try { await swReg.update(); } catch (_) { return 'offline'; }
+  // Never wait more than 20 seconds: on a slow connection the download keeps going in the
+  // background, and the Update button appears by itself when it's done.
+  const timeout = (ms) => new Promise((res) => setTimeout(() => res('timeout'), ms));
+  let r;
+  try { r = await Promise.race([swReg.update().then(() => 'done'), timeout(20000)]); } catch (_) { return 'offline'; }
+  if (r === 'timeout') return swReg.waiting ? 'ready' : 'downloading';
   const sw = swReg.installing || swReg.waiting;
   if (!sw) return 'current';
   if (sw.state !== 'installed') {
-    await new Promise((res) => {
-      const done = () => { if (sw.state === 'installed' || sw.state === 'redundant' || sw.state === 'activated') res(); };
-      sw.addEventListener('statechange', done);
-      setTimeout(res, 15000);
-    });
+    await Promise.race([new Promise((res) => {
+      sw.addEventListener('statechange', () => { if (['installed', 'redundant', 'activated'].includes(sw.state)) res(); });
+    }), timeout(15000)]);
   }
-  return swReg.waiting ? 'ready' : 'current';
+  if (sw.state === 'redundant' && !swReg.waiting) return 'failed';
+  return swReg.waiting ? 'ready' : swReg.installing ? 'downloading' : 'current';
+}
+function updateMessage(r) {
+  if (r === 'failed') return 'The update did not download. Pull again to retry';
+  return r === 'ready' ? 'Update ready: tap Update below'
+    : r === 'downloading' ? 'Downloading the update… Update will appear when it is done'
+      : r === 'offline' ? 'Offline: could not check'
+        : `Up to date (version ${APP_VERSION})`;
 }
 
 // Pull down at the top of the library or Books to check for a new version.
@@ -1089,9 +1101,10 @@ function addPullToCheck(page) {
     if (pulled <= 70) { set('', 0); return; }
     busy = true;
     set('Checking for updates…', 36);
-    const r = await checkForUpdate();
-    set(r === 'ready' ? 'Update ready: tap Update below' : r === 'offline' ? 'Offline: could not check' : `Up to date (version ${APP_VERSION})`, 36);
-    setTimeout(() => { set('', 0); busy = false; }, 2500);
+    let r = 'offline';
+    try { r = await checkForUpdate(); } catch (_) { /* shown as offline */ }
+    set(updateMessage(r), 36);
+    setTimeout(() => { set('', 0); busy = false; }, 3000);
   });
 }
 
