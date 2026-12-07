@@ -386,7 +386,10 @@ export async function renderReader(root, docId, mode, navigate) {
     // keeping the last two lines at the top so your eyes find their place.
     if (smooth && settings.guideScroll !== 'center') {
       const lh = first.getBoundingClientRect().height || 24;
-      if (rel >= 0 && rel + lh * 2.5 <= box.height) return;
+      // Turn when the highlight moves onto a line whose bottom is past the chosen height
+      // (guidePageAt, default 80%) or off-screen; never later than the last full line.
+      const limit = Math.min(box.height * (settings.guidePageAt || 80) / 100, box.height - lh * 0.5);
+      if (rel >= 0 && rel + lh <= limit) return;
       lastLineTop = lineTop;
       guideBox.scrollTo({ top: Math.max(0, lineTop - lh * 2.2), behavior: 'auto' });
       return;
