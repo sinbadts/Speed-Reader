@@ -12,7 +12,7 @@ import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js
 import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.15.0';
+export const APP_VERSION = '1.16.0';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -695,7 +695,9 @@ async function renderSettings(params = new URLSearchParams()) {
     num('Words highlighted (Guide)', 'guideChunk', 1, 8, 1),
     num('Skip buttons jump by', 'skipWords', 5, 50, 5, ' words'),
     check('Smart pauses (longer on punctuation, long words, new paragraphs)', 'smartPauses'),
-    check('RSVP: linger on names the first time they appear (again after a day away from the book)', 'nameLinger'),
+    check('Keep each full name together in one group ("Mr. Darcy", "Elizabeth Bennet")', 'nameGroups'),
+    check('Linger on names the first time they appear (again after a day away from the book)', 'nameLinger'),
+    num('How much longer a new name stays up', 'nameLingerPct', 25, 200, 25, '%'),
     check('RSVP: when paused, show the whole page with your place highlighted (tap a word to move there; play returns to RSVP)', 'pausePage'),
     check('RSVP: center the words (the red letter stays in one spot, placed so a typical flash for your words-at-a-time setting sits in the middle)', 'rsvpCenter'),
     (() => {

@@ -54,6 +54,8 @@ export const DEFAULT_SETTINGS = {
   chunk: 1, // 0 = Auto width
   autoWidth: 60, // Auto width: % of the screen each flash fills
   smartPauses: true,
+  nameGroups: true, // RSVP: show a full name ("Mr. Darcy") as its own group
+  nameLingerPct: 75, // extra time for a new name, % (75 = 1.75x)
   nameLinger: true, // RSVP: show a name longer the first time it appears in a book
   fontSize: 44, // RSVP word size in px
   guideFontSize: 20,
