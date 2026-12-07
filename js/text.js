@@ -75,13 +75,27 @@ export function delayFactor(group, endsParagraph, opts) {
 // Words that start with a capital for reasons other than being a name.
 const NOT_NAMES = new Set(`i i'm i'd i'll i've god lord sir madam mr mrs ms miss dr st mt mme mlle
 monday tuesday wednesday thursday friday saturday sunday january february march april may june july august
-september october november december english french american british christian ok oh ah yes no`.split(/\s+/));
+september october november december english french american british christian ok oh ah yes no tv ii iii iv vi vii viii ix xi xii`.split(/\s+/));
+
+// Common words that often start a sentence, so a capital there says nothing.
+const STARTERS = new Set(`the a an and but or so yet for nor if when while after before since as at in on by to of from with
+without into onto over under about between through during this that these those there here then now it its he she they we you
+his her their our my your what why how where who whom which some many most all any each every no not one two three yes oh
+once still also even just only though although because unless until meanwhile however instead later today yesterday tomorrow
+perhaps maybe well still last next first new old`.split(/\s+/));
 
 // If word i looks like a proper name (capitalized, not starting a sentence, not ALL CAPS, not a
 // common capitalized word), returns a lower-case key for it ("Darcy's" → "darcy"); otherwise null.
 export function nameKey(words, paraEnd, i) {
   const w = words[i];
   const core = w.replace(/^[^\p{L}]+|[^\p{L}'’-]+$/gu, '').replace(/['’]s$/i, '');
+  // Acronyms: "NATO", "A.I.", "U.S." (but not words in an ALL-CAPS heading).
+  if (/^(?:\p{Lu}\.?){2,6}$/u.test(core)) {
+    const caps = (x) => !!x && /\p{Lu}.*\p{Lu}/u.test(x) && !/\p{Ll}/u.test(x);
+    if (caps(words[i - 1]) || caps(words[i + 1])) return null;
+    const key = core.toLowerCase();
+    return NOT_NAMES.has(key) ? null : key;
+  }
   if (core.length < 2 || !/^\p{Lu}/u.test(core) || !/\p{Ll}/u.test(core)) return null;
   if (/^[^\p{L}]*["“‘(]/u.test(w) && i > 0 && /[,:]["'’”]?$/.test(words[i - 1])) return null; // start of a quotation
   const prev = i > 0 ? words[i - 1] : '';
@@ -106,6 +120,15 @@ export function findNames(words, paraEnd) {
     }
   }
   for (const k of lower) cands.delete(k);
+  // A capitalized word at the start of a sentence, right before a name, is part of that name
+  // ("…scenarios. Nick Bostrom, a…") unless it's a common word ("When Darcy…").
+  for (let i = 0; i + 1 < words.length; i++) {
+    const k = capKey(words[i]);
+    if (!k || cands.has(k) || lower.has(k) || STARTERS.has(k) || NOT_NAMES.has(k) || paraEnd[i]) continue;
+    if (/[^\p{L}]$/u.test(words[i]) || !/\p{Ll}/u.test(words[i])) continue;
+    const next = capKey(words[i + 1]);
+    if (next && cands.has(next)) cands.add(k);
+  }
   return cands;
 }
 
@@ -119,19 +142,22 @@ const PARTICLE = /^(de|van|von|du|der|di|da|le|la|del)$/i;
 export function nameRunLength(words, paraEnd, names, i) {
   const bare = (w) => w.replace(/^[^\p{L}]+/u, '');
   const isName = (k) => { const key = capKey(words[k]); return !!key && names.has(key); };
+  // Part of a proper noun: a known name, or a capitalized word mid-sentence ("New" in "New York",
+  // "States" in "United States").
+  const capOK = (k) => isName(k) || nameKey(words, paraEnd, k) !== null;
   const stops = (k) => paraEnd[k] || /[^\p{L}.]$|['’]s$/iu.test(words[k]) || (/\.$/.test(words[k]) && !TITLE.test(bare(words[k])));
-  let j = i, nameWords = 0;
+  let j = i, nameWords = 0, titled = false;
   while (j < words.length) {
     const w = bare(words[j]);
-    if (isName(j)) nameWords++;
-    else if (TITLE.test(w) && /^\p{Lu}/u.test(w) && j + 1 < words.length && !stops(j)) { /* title, needs a name next */ }
-    else if (nameWords && PARTICLE.test(w) && j + 1 < words.length && isName(j + 1) && !stops(j)) { /* de, van… */ }
+    if (capOK(j)) { if (isName(j) || titled) nameWords++; }
+    else if (TITLE.test(w) && /^\p{Lu}/u.test(w) && j + 1 < words.length && !stops(j)) { titled = true; /* "Mrs. Long" */ }
+    else if (j > i && PARTICLE.test(w) && j + 1 < words.length && capOK(j + 1) && !stops(j)) { /* de, van… */ }
     else break;
     j++;
     if (stops(j - 1)) break;
   }
   // Drop trailing titles/particles that weren't followed by a name.
-  while (j > i && !isName(j - 1)) j--;
+  while (j > i && !capOK(j - 1)) j--;
   return nameWords ? j - i : 0;
 }
 
