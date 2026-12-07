@@ -1,6 +1,6 @@
 // Reading screen: RSVP mode and Guide mode share one engine (Pacer).
 import { db, uid } from './db.js';
-import { tokenize, sentenceStart, formatDuration, docKind } from './text.js';
+import { tokenize, sentenceStart, formatDuration, docKind, findNames, capKey } from './text.js';
 import { chosenModel, modelInfo, estimateSummaryCost, summarize, money } from './ai.js';
 import { Pacer, splitForDisplay } from './rsvp.js';
 import { h, modal, toast, getSettings, saveSettings, getPaces, READ_FONTS, readFontStack } from './ui.js';
@@ -17,6 +17,27 @@ export async function renderReader(root, docId, mode, navigate) {
   if (!words.length) {
     root.append(h('div', { class: 'page' }, h('p', {}, 'This item has no text.')));
     return () => {};
+  }
+
+  // ----- names: linger a little the first time a name appears in this book -----
+  // doc.namesSeen lists names already shown. After more than a day away from the book,
+  // the list starts over so names get the pause again.
+  const DAY = 24 * 60 * 60 * 1000;
+  if (!doc.namesSeen || !doc.lastReadAt || Date.now() - doc.lastReadAt > DAY) doc.namesSeen = [];
+  const namesSeen = new Set(doc.namesSeen);
+  let names = null; // found on first use (or shortly after opening)
+  setTimeout(() => { if (!names && settings.nameLinger !== false) names = findNames(words, paraEnd); }, 800);
+  function nameLinger(g) {
+    if (mode !== 'rsvp' || settings.nameLinger === false) return 1;
+    if (!names) names = findNames(words, paraEnd);
+    let fresh = false;
+    for (let k = g.start; k < g.next; k++) {
+      const key = capKey(words[k]);
+      if (key && names.has(key) && !namesSeen.has(key)) { namesSeen.add(key); fresh = true; }
+    }
+    if (!fresh) return 1;
+    doc.namesSeen = [...namesSeen];
+    return 1.75;
   }
 
   // ----- session tracking -----
@@ -640,6 +661,7 @@ export async function renderReader(root, docId, mode, navigate) {
       },
       onEnd: finished,
     });
+    pacer.extraDelay = nameLinger;
     pacer.limitGroup = (i, n, auto) => (mode === 'guide' ? sameLineCount(i, n) : auto ? widthCount(i, n) : n);
     if (mode === 'rsvp') fitRsvpSize();
     pacer.show();

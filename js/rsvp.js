@@ -70,6 +70,7 @@ export class Pacer {
     const g = this.show();
     const base = 60000 / Math.max(50, this.settings.wpm);
     let ms = base * delayFactor(g.words, g.endsParagraph, this.settings);
+    if (this.extraDelay) ms *= this.extraDelay(g); // e.g. a name seen for the first time
     if (this.rampLeft > 0) { ms *= 1 + this.rampLeft * 0.12; this.rampLeft--; }
     this.timer = setTimeout(() => {
       this.wordsAdvanced += g.next - g.start;

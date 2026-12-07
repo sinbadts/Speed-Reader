@@ -72,6 +72,49 @@ export function delayFactor(group, endsParagraph, opts) {
   return f;
 }
 
+// Words that start with a capital for reasons other than being a name.
+const NOT_NAMES = new Set(`i i'm i'd i'll i've god lord sir madam mr mrs ms miss dr st mt mme mlle
+monday tuesday wednesday thursday friday saturday sunday january february march april may june july august
+september october november december english french american british christian ok oh ah yes no`.split(/\s+/));
+
+// If word i looks like a proper name (capitalized, not starting a sentence, not ALL CAPS, not a
+// common capitalized word), returns a lower-case key for it ("Darcy's" → "darcy"); otherwise null.
+export function nameKey(words, paraEnd, i) {
+  const w = words[i];
+  const core = w.replace(/^[^\p{L}]+|[^\p{L}'’-]+$/gu, '').replace(/['’]s$/i, '');
+  if (core.length < 2 || !/^\p{Lu}/u.test(core) || !/\p{Ll}/u.test(core)) return null;
+  if (/^[^\p{L}]*["“‘(]/u.test(w) && i > 0 && /[,:]["'’”]?$/.test(words[i - 1])) return null; // start of a quotation
+  const prev = i > 0 ? words[i - 1] : '';
+  const abbrev = /^(mr|mrs|ms|dr|st|mt|messrs|col|capt|gen|lt|sgt|rev|prof|sr|jr)\.$/i.test(prev.replace(/^[^\p{L}]+/u, ''));
+  if (i === 0 || paraEnd[i - 1] || (!abbrev && /[.!?…:]["'’”)\]]*$/.test(prev)) || /^["“‘(]/.test(w) && /[.!?…]/.test(words[i - 1])) return null;
+  const key = core.toLowerCase();
+  if (NOT_NAMES.has(key)) return null;
+  return key;
+}
+
+// The names in a text: words capitalized in mid-sentence that never appear in lower case
+// ("Long" in "Mrs. Long" is dropped if the book also says "long"). Returns a Set of keys.
+export function findNames(words, paraEnd) {
+  const cands = new Set();
+  const lower = new Set();
+  for (let i = 0; i < words.length; i++) {
+    const k = nameKey(words, paraEnd, i);
+    if (k) cands.add(k);
+    else {
+      const core = words[i].replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '');
+      if (/^\p{Ll}/u.test(core)) lower.add(core.toLowerCase());
+    }
+  }
+  for (const k of lower) cands.delete(k);
+  return cands;
+}
+
+// Lower-case key of word w if it is written capitalized ("Darcy's" → "darcy").
+export function capKey(w) {
+  const core = w.replace(/^[^\p{L}]+|[^\p{L}'’-]+$/gu, '').replace(/['’]s$/i, '');
+  return /^\p{Lu}/u.test(core) ? core.toLowerCase() : null;
+}
+
 // Index of the start of the sentence containing word i (for "back to sentence").
 export function sentenceStart(words, i) {
   let j = Math.max(0, i - 1);
