@@ -102,8 +102,14 @@ export async function renderReader(root, docId, mode, navigate) {
   const progressLabel = h('div', { class: 'progress-label' });
   const wpmLabel = h('span', { class: 'wpm-value' });
   const chunkSel = h('select', { 'aria-label': 'Words at a time' },
-    h('option', { value: 0, class: 'auto-opt' }, 'Auto width'),
+    h('option', { value: 0, class: 'auto-opt' }, 'Auto'),
     [1, 2, 3, 4, 5].map((n) => h('option', { value: n }, `${n} word${n > 1 ? 's' : ''}`)));
+  // With Auto, a small width stepper sits right next to the words menu.
+  const quickWidthVal = h('span', { class: 'qw-val' });
+  const quickWidth = h('div', { class: 'quick-width', hidden: true },
+    h('button', { class: 'qw-btn', 'aria-label': 'Narrower flashes', onclick: () => stepWidth(-5) }, '−'),
+    quickWidthVal,
+    h('button', { class: 'qw-btn', 'aria-label': 'Wider flashes', onclick: () => stepWidth(5) }, '+'));
   const modeBtn = h('button', { class: 'chip' });
   const hasChapters = !!(doc.chapters && doc.chapters.length > 1);
   const topChapters = hasChapters ? doc.chapters.filter((c) => !c.depth) : [];
@@ -118,13 +124,13 @@ export async function renderReader(root, docId, mode, navigate) {
   paceSel.value = pace;
   const widthBtn = h('button', { class: 'chip', 'aria-label': 'Column width', onclick: () => cycleWidth() }, '↔');
   const stage = h('div', { class: 'stage' });
-  const checkBtn = h('button', { class: 'btn small check-btn', onclick: () => openCheck() }, '✓ Check');
+  const checkBtn = h('button', { class: 'btn small check-btn', 'aria-label': 'Comprehension check', onclick: () => openCheck() }, '✓', h('span', { class: 'check-word' }, ' Check'));
   // Text size, adjustable while reading.
   const sizeBtn = h('button', { class: 'chip', 'aria-label': 'Text size', onclick: () => { sizePanel.hidden = !sizePanel.hidden; if (!sizePanel.hidden) syncSize(); } }, 'Aa');
   const sizeRange = h('input', { type: 'range', class: 'size-range', 'aria-label': 'Text size' });
   const sizeValue = h('span', { class: 'size-value' });
   const sizeNote = h('div', { class: 'muted small size-note' });
-  const widthRange = h('input', { type: 'range', class: 'size-range', min: 30, max: 95, step: 5, 'aria-label': 'Flash width' });
+  const widthRange = h('input', { type: 'range', class: 'size-range', min: 30, max: 100, step: 5, 'aria-label': 'Flash width' });
   const widthValue = h('span', { class: 'size-value' });
   const widthRow = h('div', { class: 'size-row width-row' },
     h('span', { class: 'width-label small' }, 'Flash width'), widthRange, widthValue);
@@ -146,6 +152,12 @@ export async function renderReader(root, docId, mode, navigate) {
     input.addEventListener('change', () => { settings.rsvpCenter = input.checked; saveSettings({ rsvpCenter: input.checked }); pacer.show(); });
     return h('label', { class: 'mark-toggle small' }, input, h('span', {}, 'Center words'));
   })();
+  const chunkCenterToggle = (() => {
+    const input = h('input', { type: 'checkbox' });
+    input.checked = settings.chunkCenter !== false;
+    input.addEventListener('change', () => { settings.chunkCenter = input.checked; saveSettings({ chunkCenter: input.checked }); centerToggle.hidden = input.checked; pacer.show(); });
+    return h('label', { class: 'mark-toggle small' }, input, h('span', {}, 'Center each flash'));
+  })();
   const boldToggle = (() => {
     const input = h('input', { type: 'checkbox' });
     input.checked = !!settings.boldText;
@@ -166,7 +178,7 @@ export async function renderReader(root, docId, mode, navigate) {
     pacer.show();
   });
   const boldRow = h('div', { class: 'size-row marks-row' }, fontSel, boldToggle);
-  const marksRow = h('div', { class: 'size-row marks-row' }, markToggle('Red letter', 'rsvpRed'), markToggle('Guide marks', 'rsvpTicks'), centerToggle);
+  const marksRow = h('div', { class: 'size-row marks-row' }, markToggle('Red letter', 'rsvpRed'), markToggle('Guide marks', 'rsvpTicks'), chunkCenterToggle, centerToggle);
   // Guide highlight: a box behind the words, or the words bright on a dimmed page.
   const hlSel = h('select', { class: 'input font-select', 'aria-label': 'Guide highlight' },
     h('option', { value: 'box' }, 'Highlight: box'), h('option', { value: 'bright' }, 'Highlight: bright'));
@@ -241,7 +253,7 @@ export async function renderReader(root, docId, mode, navigate) {
         h('button', { class: 'ctl small', onclick: () => changeWpm(-25), 'aria-label': 'Slower' }, '−'),
         wpmLabel,
         h('button', { class: 'ctl small', onclick: () => changeWpm(25), 'aria-label': 'Faster' }, '+')),
-      h('div', { class: 'speed-group' }, paceSel, chunkSel, checkBtn)));
+      h('div', { class: 'speed-group' }, paceSel, chunkSel, quickWidth, checkBtn)));
 
   const wrap = h('div', { class: `reader mode-${mode}` }, top, sizePanel, stage, controls);
   root.append(wrap);
@@ -427,7 +439,11 @@ export async function renderReader(root, docId, mode, navigate) {
       // typical flash for this chunk size sits in the middle of the screen.
       const W = wordBox.clientWidth;
       const gridX0 = (W - fw) * ANCHOR + fw / 2;
-      const x0 = settings.rsvpCenter && pacer ? centeredAnchor(W) : gridX0;
+      // "Center each flash" (multi-word settings): the whole flash sits in the middle, so a
+      // short flash and a long one don't jump left and right; the red letter just marks the spot.
+      const chunkCenter = settings.chunkCenter !== false && (settings.chunk | 0) !== 1;
+      const x0 = chunkCenter ? (W - (lw + fw + rw)) / 2 + lw + fw / 2
+        : settings.rsvpCenter && pacer ? centeredAnchor(W) : gridX0;
       shift = x0 - gridX0;
       const leftSpace = x0 - 4;
       const rightSpace = W - x0 - 4;
@@ -437,7 +453,7 @@ export async function renderReader(root, docId, mode, navigate) {
       if (rightNeed > rightSpace) shift -= rightNeed - rightSpace;
       else if (leftNeed > leftSpace) shift += leftNeed - leftSpace;
       // Keep the little guide marks over the red letter.
-      const tickX = wordBox.offsetLeft + gridX0 + shift;
+      const tickX = wordBox.offsetLeft + (chunkCenter ? W / 2 : gridX0 + shift);
       for (const t of ticks) t.style.left = `${tickX}px`;
     }
     wordBox.style.fontSize = size + 'px';
@@ -638,7 +654,7 @@ export async function renderReader(root, docId, mode, navigate) {
 
   function updateProgress() {
     const i = pacer.index;
-    endDelete.hidden = words.length - 1 - i > 40;
+    endDelete.hidden = words.length - 1 - i > 40 || i < words.length / 2;
     progress.value = i;
     const pct = Math.round((i / Math.max(1, words.length - 1)) * 100);
     const mins = (n) => formatDuration((n / settings.wpm) * 60000);
@@ -672,6 +688,7 @@ export async function renderReader(root, docId, mode, navigate) {
     chunkSel.querySelector('.auto-opt').hidden = mode !== 'rsvp';
     chunkSel.querySelector('.auto-opt').disabled = mode !== 'rsvp';
     chunkSel.value = String(mode === 'rsvp' ? settings.chunk : settings.guideChunk);
+    syncQuickWidth();
     wpmLabel.textContent = `${settings.wpm} wpm`;
   }
 
@@ -739,6 +756,7 @@ export async function renderReader(root, docId, mode, navigate) {
   chunkSel.addEventListener('change', async () => {
     const n = Number(chunkSel.value);
     await saveSettings(mode === 'rsvp' ? { chunk: n } : { guideChunk: n });
+    syncQuickWidth();
     if (!sizePanel.hidden) syncSize();
     if (mode === 'rsvp') fitRsvpSize();
     pacer.seek(pacer.index);
@@ -821,6 +839,9 @@ export async function renderReader(root, docId, mode, navigate) {
     sizeValue.textContent = `${mode === 'rsvp' ? settings.fontSize : settings.guideFontSize}`;
     const auto = mode === 'rsvp' && (settings.chunk | 0) === 0;
     widthRow.hidden = !auto;
+    const multi = (settings.chunk | 0) !== 1;
+    chunkCenterToggle.hidden = !multi;
+    centerToggle.hidden = multi && settings.chunkCenter !== false;
     marksRow.hidden = mode !== 'rsvp';
     syncHl();
     widthRange.value = settings.autoWidth || 60;
@@ -830,12 +851,26 @@ export async function renderReader(root, docId, mode, navigate) {
     pageValue.textContent = `${settings.pageFontSize || 16}`;
     sizeNote.textContent = mode !== 'rsvp' ? ''
       : auto ? 'Flash width is the share of the screen each flash fills. Bigger text means fewer words per flash.'
-        : 'Very long words shrink to fit the screen. Choose "Auto width" in the words menu to keep every flash about the same width.';
+        : 'Very long words shrink to fit the screen. Choose "Auto" in the words menu to keep every flash about the same width.';
+  }
+  function syncQuickWidth() {
+    quickWidth.hidden = !(mode === 'rsvp' && (settings.chunk | 0) === 0);
+    quickWidth.parentElement?.classList.toggle('has-qw', !quickWidth.hidden);
+    quickWidthVal.textContent = `${settings.autoWidth || 60}%`;
+  }
+  function stepWidth(d) {
+    settings.autoWidth = Math.max(30, Math.min(100, (settings.autoWidth || 60) + d));
+    syncQuickWidth();
+    widthRange.value = settings.autoWidth; widthValue.textContent = `${settings.autoWidth}%`;
+    clearTimeout(widthSaveTimer);
+    widthSaveTimer = setTimeout(() => saveSettings({ autoWidth: settings.autoWidth }), 400);
+    pacer.seek(pacer.index);
   }
   let widthSaveTimer;
   widthRange.addEventListener('input', () => {
     settings.autoWidth = Number(widthRange.value);
     widthValue.textContent = `${settings.autoWidth}%`;
+    syncQuickWidth();
     pacer.seek(pacer.index);
     clearTimeout(widthSaveTimer);
     widthSaveTimer = setTimeout(() => saveSettings({ autoWidth: settings.autoWidth }), 400);
