@@ -19,14 +19,41 @@ export function h(tag, attrs = {}, ...children) {
 }
 
 let toastTimer;
+let toastAway = null; // removes the "tap elsewhere to dismiss" listeners of an Undo message
 export function toast(msg, { action, onAction, ms = 3500 } = {}) {
   const el = document.getElementById('toast');
+  if (toastAway) toastAway();
   el.innerHTML = '';
   el.append(h('span', {}, msg));
-  if (action) el.append(h('button', { class: 'link', onclick: () => { el.hidden = true; onAction(); } }, action));
+  const hide = () => { el.hidden = true; if (toastAway) toastAway(); };
+  if (action) el.append(h('button', { class: 'link', onclick: () => { hide(); onAction(); } }, action));
+  // A message with a button (Undo) sits at the top, out of the way of the tab bar and the
+  // reader controls, and goes away as soon as you tap, scroll or swipe anywhere else, or
+  // swipe it aside.
+  el.classList.toggle('top', !!action);
+  if (action) {
+    let x0 = null;
+    const outside = (e) => { if (!el.contains(e.target)) hide(); };
+    const scrolled = () => hide();
+    const tStart = (e) => { x0 = e.touches[0].clientX; };
+    const tMove = (e) => { if (x0 != null && Math.abs(e.touches[0].clientX - x0) > 40) hide(); };
+    setTimeout(() => {
+      document.addEventListener('pointerdown', outside, true);
+      window.addEventListener('scroll', scrolled, true);
+    }, 0);
+    el.addEventListener('touchstart', tStart, { passive: true });
+    el.addEventListener('touchmove', tMove, { passive: true });
+    toastAway = () => {
+      document.removeEventListener('pointerdown', outside, true);
+      window.removeEventListener('scroll', scrolled, true);
+      el.removeEventListener('touchstart', tStart);
+      el.removeEventListener('touchmove', tMove);
+      toastAway = null;
+    };
+  }
   el.hidden = false;
   clearTimeout(toastTimer);
-  if (ms) toastTimer = setTimeout(() => { el.hidden = true; }, ms);
+  if (ms) toastTimer = setTimeout(hide, ms);
 }
 
 // Modal with buttons. Resolves to the value of the button pressed (or null if dismissed).

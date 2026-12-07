@@ -357,3 +357,5 @@ body:has(.resume-bar) { padding-bottom: calc(124px + env(safe-area-inset-bottom)
 .speed-group.has-qw .check-word { display: none; }
 .speed-group.has-qw { gap: 4px; }
 .speed-group.has-qw select { padding: 6px 4px; }
+/* Undo message: at the top, clear of the tab bar and reader controls. */
+.toast.top { bottom: auto; top: calc(10px + env(safe-area-inset-top)); }
