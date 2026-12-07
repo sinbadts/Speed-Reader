@@ -333,7 +333,8 @@ body:has(.resume-bar) { padding-bottom: calc(124px + env(safe-area-inset-bottom)
 .panel-top { display: flex; gap: 8px; margin-bottom: 12px; }
 .panel-top .btn { flex: 1; margin: 0; }
 .panel-delete { color: #d93025; }
-.end-delete { display: block; margin: 0 auto 8px; color: #d93025; }
+.end-delete { display: block; margin: 0 auto 10px; padding: 10px 20px; border: 0; border-radius: 999px;
+  background: #d93025; color: #fff; font-family: -apple-system, system-ui, sans-serif; font-size: 16px; font-weight: 600; opacity: 1; }
 .end-delete[hidden] { display: none; }
 
 /* Settings: sections that open and close. */
