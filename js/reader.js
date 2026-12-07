@@ -3,7 +3,7 @@ import { db, uid } from './db.js';
 import { tokenize, sentenceStart, formatDuration, docKind, findNames, capKey, nameRunLength, leadingTitles, isNameJoiner, numberRunLength, digitCount, compactNumber } from './text.js';
 import { chosenModel, modelInfo, estimateSummaryCost, summarize, money } from './ai.js';
 import { Pacer, splitForDisplay } from './rsvp.js';
-import { h, modal, toast, deleteDocWithUndo, getSettings, saveSettings, getPaces, READ_FONTS, readFontStack } from './ui.js';
+import { h, modal, toast, deleteDocWithUndo, applyTheme, getSettings, saveSettings, getPaces, READ_FONTS, readFontStack } from './ui.js';
 
 export async function renderReader(root, docId, mode, navigate) {
   const doc = await db.get('docs', docId);
@@ -234,6 +234,18 @@ export async function renderReader(root, docId, mode, navigate) {
     stage.style.setProperty('--read-font', readFontStack(settings.readFont));
   }
   applyMarks();
+  // Theme (dark / light / sepia) right from the Aa panel.
+  const themeRow = h('div', { class: 'size-row theme-row' }, h('span', { class: 'width-label small' }, 'Theme'),
+    ...['dark', 'light', 'sepia'].map((t) => {
+      const b = h('button', { class: `chip theme-chip${(settings.theme || 'dark') === t ? ' on' : ''}`, 'data-t': t }, t[0].toUpperCase() + t.slice(1));
+      b.addEventListener('click', async () => {
+        settings.theme = t;
+        await saveSettings({ theme: t });
+        applyTheme({ theme: t });
+        themeRow.querySelectorAll('.theme-chip').forEach((x) => x.classList.toggle('on', x.dataset.t === t));
+      });
+      return b;
+    }));
   const sizePanel = h('div', { class: 'size-panel', hidden: true },
     h('div', { class: 'size-row' },
       h('span', { class: 'size-a small-a', 'aria-hidden': 'true' }, 'A'), sizeRange, h('span', { class: 'size-a big-a', 'aria-hidden': 'true' }, 'A'),
@@ -245,6 +257,7 @@ export async function renderReader(root, docId, mode, navigate) {
     hlRow,
     dimRow,
     boldRow,
+    themeRow,
     sizeNote);
 
   const top = h('header', { class: 'reader-top' },
@@ -280,6 +293,11 @@ export async function renderReader(root, docId, mode, navigate) {
       h('div', { class: 'speed-group' }, paceSel, chunkSel, quickWidth, checkBtn)));
 
   const wrap = h('div', { class: `reader mode-${mode}` }, top, sizePanel, stage, controls);
+  // While playing, the header and controls are hidden; a tap anywhere (not just on the text)
+  // pauses and brings them back.
+  wrap.addEventListener('pointerup', (e) => {
+    if (pacer && pacer.playing && !stage.contains(e.target)) { e.preventDefault(); userToggle(); }
+  });
   root.append(wrap);
   document.body.classList.add('reading');
 

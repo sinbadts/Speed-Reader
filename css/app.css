@@ -121,8 +121,9 @@ body.reading { padding-bottom: 0; }
 .context, .context span { user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; }
 .context .cur { color: var(--text); background: var(--hl); border-radius: 4px; padding: 0 2px; }
 .hint { position: absolute; bottom: 14px; left: 0; right: 0; text-align: center; color: var(--muted); font-size: 14px; }
-.reader.playing .reader-bottom { opacity: .35; transition: opacity .3s; }
-.reader.playing .reader-top { opacity: .35; transition: opacity .3s; }
+.reader-top, .reader-bottom { transition: opacity .25s; }
+/* While playing, controls disappear (space kept so the text doesn't move); tap anywhere to pause. */
+.reader.playing .reader-bottom, .reader.playing .reader-top { opacity: 0; pointer-events: none; }
 
 .guide-text {
   position: absolute; inset: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
@@ -359,3 +360,6 @@ body:has(.resume-bar) { padding-bottom: calc(124px + env(safe-area-inset-bottom)
 .speed-group.has-qw select { padding: 6px 4px; }
 /* Undo message: at the top, clear of the tab bar and reader controls. */
 .toast.top { bottom: auto; top: calc(10px + env(safe-area-inset-top)); }
+
+.theme-row { gap: 8px; margin-top: 6px; }
+.theme-chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
