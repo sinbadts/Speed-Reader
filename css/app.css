@@ -363,3 +363,16 @@ body:has(.resume-bar) { padding-bottom: calc(124px + env(safe-area-inset-bottom)
 
 .theme-row { gap: 8px; margin-top: 6px; }
 .theme-chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+/* ---------- Eye break (20-20-20) ---------- */
+.eye-rest {
+  position: fixed; inset: 0; z-index: 60; background: var(--bg); color: var(--text);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+  padding: calc(24px + env(safe-area-inset-top)) 28px calc(24px + env(safe-area-inset-bottom));
+  text-align: center;
+}
+.eye-title { font-size: 26px; font-weight: 600; }
+.eye-steps { text-align: left; font-size: 18px; line-height: 1.5; margin: 0; padding-left: 1.3em; max-width: 22em; color: var(--muted); }
+.eye-steps li { margin: 6px 0; }
+.eye-count { font-size: 64px; font-weight: 300; font-variant-numeric: tabular-nums; min-height: 1.2em; }
+.eye-rest .btn { min-width: 180px; }

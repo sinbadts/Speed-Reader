@@ -117,6 +117,7 @@ export async function renderReader(root, docId, mode, navigate) {
     session.end = Date.now();
     session.wpmSetting = settings.wpm;
     session.mode = mode;
+    session.endIndex = pacer.index;
     if (session.words > 0 && session.activeMs > 1500) await db.put('sessions', session);
   }
 
@@ -760,6 +761,7 @@ export async function renderReader(root, docId, mode, navigate) {
         if (mode === 'rsvp') showRsvp(g); else if (!peeking) showGuide(g);
         if (pacer) updateProgress();
         if (pacer && pacer.playing) watchChapterEnd(g.start);
+        if (pacer && pacer.playing) watchEyes();
         lastShown = g.start;
       },
       onStateChange: (playing) => {
@@ -770,6 +772,7 @@ export async function renderReader(root, docId, mode, navigate) {
         hint.hidden = true;
         updateContext();
         if (!playing) persist();
+        eyeState(playing);
       },
       onEnd: finished,
     });
@@ -1152,6 +1155,57 @@ export async function renderReader(root, docId, mode, navigate) {
     doc.chapters.forEach((ch, k) => { if (ch.wordIndex <= i) c = k; });
     return c;
   }
+  // ----- eye breaks (20-20-20) -----
+  // Playing time is counted across items in localStorage; a pause of 3+ minutes starts over.
+  const EYE_KEY = 'speed-reader-eye';
+  let eyeCarry = 0, eyeMark = 0, eyeOpen = false;
+  function eyeLoad() { try { return JSON.parse(localStorage.getItem(EYE_KEY)) || { ms: 0, at: 0 }; } catch { return { ms: 0, at: 0 }; } }
+  function eyeSave(ms) { try { localStorage.setItem(EYE_KEY, JSON.stringify({ ms, at: Date.now() })); } catch { /* private mode */ } }
+  function eyeState(playing) {
+    if (!pacer) return;
+    if (playing) {
+      const saved = eyeLoad();
+      eyeCarry = Date.now() - saved.at < 3 * 60000 ? saved.ms : 0;
+      eyeMark = pacer.totalActiveMs();
+    } else {
+      eyeCarry += pacer.totalActiveMs() - eyeMark; // fold in the run that just ended
+      eyeMark = pacer.totalActiveMs();
+      eyeSave(eyeCarry);
+    }
+  }
+  function watchEyes() {
+    if (!settings.eyeRest || eyeOpen) return;
+    const ms = eyeCarry + pacer.totalActiveMs() - eyeMark;
+    if (ms < (settings.eyeRestMin || 20) * 60000) return;
+    setTimeout(eyeBreak, 0);
+  }
+  function eyeBreak() {
+    if (eyeOpen) return;
+    eyeOpen = true;
+    pacer.pause();
+    eyeCarry = 0; eyeMark = pacer.totalActiveMs(); eyeSave(0);
+    let left = 20;
+    const count = h('div', { class: 'eye-count' }, String(left));
+    const btn = h('button', { class: 'btn' }, 'Skip');
+    const box = h('div', { class: 'eye-rest', role: 'dialog', 'aria-label': 'Eye break' },
+      h('div', { class: 'eye-title' }, 'Rest your eyes'),
+      h('ol', { class: 'eye-steps' },
+        h('li', {}, 'Look at something about 20 feet away.'),
+        h('li', {}, 'Blink slowly a few times.'),
+        h('li', {}, 'Roll your eyes gently, one way, then the other.')),
+      count, btn);
+    const tick = setInterval(() => {
+      left--;
+      count.textContent = left > 0 ? String(left) : 'Done';
+      if (left <= 0) { clearInterval(tick); btn.textContent = 'Resume reading'; btn.classList.add('primary'); }
+    }, 1000);
+    const close = () => { clearInterval(tick); box.remove(); eyeOpen = false; pacer.play(); };
+    btn.addEventListener('click', (e) => { e.stopPropagation(); close(); });
+    box.addEventListener('pointerup', (e) => e.stopPropagation());
+    box.addEventListener('click', (e) => e.stopPropagation());
+    document.body.append(box);
+  }
+
   // Books: when reading runs into a new chapter, pause and offer a check on the one just finished.
   function watchChapterEnd(start) {
     if (!settings.chapterCheck || !hasChapters) return;
@@ -1241,6 +1295,7 @@ export async function renderReader(root, docId, mode, navigate) {
   // Cleanup when leaving the screen.
   return async () => {
     clearInterval(autosave);
+    document.querySelectorAll('.eye-rest').forEach((x) => x.remove());
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('visibilitychange', onHidden);
     window.removeEventListener('resize', onResize);
