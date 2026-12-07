@@ -12,7 +12,7 @@ import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js
 import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.20.0';
+export const APP_VERSION = '1.21.0';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -758,7 +758,8 @@ async function renderSettings(params = new URLSearchParams()) {
     num('RSVP word size', 'fontSize', 24, 96, 2, ' px'),
     check('Red focus letter', 'rsvpRed'),
     check('Guide marks above and below the red letter', 'rsvpTicks'),
-    check('Center the words (the red letter stays in one spot, placed so a typical flash for your words-at-a-time setting sits in the middle)', 'rsvpCenter'),
+    check('With Auto or 2+ words: center each whole flash (stops the jumping; the red letter still marks the focus)', 'chunkCenter'),
+    check('1 word (or the option above off): center the words (the red letter stays in one spot, placed so a typical flash for your words-at-a-time setting sits in the middle)', 'rsvpCenter'),
     check('When paused, show the whole page with your place highlighted (tap a word to move there; play returns to RSVP)', 'pausePage'),
     num('Paused page text size', 'pageFontSize', 12, 32, 1, ' px'))));
 

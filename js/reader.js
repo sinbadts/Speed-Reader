@@ -146,6 +146,12 @@ export async function renderReader(root, docId, mode, navigate) {
     input.addEventListener('change', () => { settings.rsvpCenter = input.checked; saveSettings({ rsvpCenter: input.checked }); pacer.show(); });
     return h('label', { class: 'mark-toggle small' }, input, h('span', {}, 'Center words'));
   })();
+  const chunkCenterToggle = (() => {
+    const input = h('input', { type: 'checkbox' });
+    input.checked = settings.chunkCenter !== false;
+    input.addEventListener('change', () => { settings.chunkCenter = input.checked; saveSettings({ chunkCenter: input.checked }); centerToggle.hidden = input.checked; pacer.show(); });
+    return h('label', { class: 'mark-toggle small' }, input, h('span', {}, 'Center each flash'));
+  })();
   const boldToggle = (() => {
     const input = h('input', { type: 'checkbox' });
     input.checked = !!settings.boldText;
@@ -166,7 +172,7 @@ export async function renderReader(root, docId, mode, navigate) {
     pacer.show();
   });
   const boldRow = h('div', { class: 'size-row marks-row' }, fontSel, boldToggle);
-  const marksRow = h('div', { class: 'size-row marks-row' }, markToggle('Red letter', 'rsvpRed'), markToggle('Guide marks', 'rsvpTicks'), centerToggle);
+  const marksRow = h('div', { class: 'size-row marks-row' }, markToggle('Red letter', 'rsvpRed'), markToggle('Guide marks', 'rsvpTicks'), chunkCenterToggle, centerToggle);
   // Guide highlight: a box behind the words, or the words bright on a dimmed page.
   const hlSel = h('select', { class: 'input font-select', 'aria-label': 'Guide highlight' },
     h('option', { value: 'box' }, 'Highlight: box'), h('option', { value: 'bright' }, 'Highlight: bright'));
@@ -427,7 +433,11 @@ export async function renderReader(root, docId, mode, navigate) {
       // typical flash for this chunk size sits in the middle of the screen.
       const W = wordBox.clientWidth;
       const gridX0 = (W - fw) * ANCHOR + fw / 2;
-      const x0 = settings.rsvpCenter && pacer ? centeredAnchor(W) : gridX0;
+      // "Center each flash" (multi-word settings): the whole flash sits in the middle, so a
+      // short flash and a long one don't jump left and right; the red letter just marks the spot.
+      const chunkCenter = settings.chunkCenter !== false && (settings.chunk | 0) !== 1;
+      const x0 = chunkCenter ? (W - (lw + fw + rw)) / 2 + lw + fw / 2
+        : settings.rsvpCenter && pacer ? centeredAnchor(W) : gridX0;
       shift = x0 - gridX0;
       const leftSpace = x0 - 4;
       const rightSpace = W - x0 - 4;
@@ -437,7 +447,7 @@ export async function renderReader(root, docId, mode, navigate) {
       if (rightNeed > rightSpace) shift -= rightNeed - rightSpace;
       else if (leftNeed > leftSpace) shift += leftNeed - leftSpace;
       // Keep the little guide marks over the red letter.
-      const tickX = wordBox.offsetLeft + gridX0 + shift;
+      const tickX = wordBox.offsetLeft + (chunkCenter ? W / 2 : gridX0 + shift);
       for (const t of ticks) t.style.left = `${tickX}px`;
     }
     wordBox.style.fontSize = size + 'px';
@@ -821,6 +831,9 @@ export async function renderReader(root, docId, mode, navigate) {
     sizeValue.textContent = `${mode === 'rsvp' ? settings.fontSize : settings.guideFontSize}`;
     const auto = mode === 'rsvp' && (settings.chunk | 0) === 0;
     widthRow.hidden = !auto;
+    const multi = (settings.chunk | 0) !== 1;
+    chunkCenterToggle.hidden = !multi;
+    centerToggle.hidden = multi && settings.chunkCenter !== false;
     marksRow.hidden = mode !== 'rsvp';
     syncHl();
     widthRange.value = settings.autoWidth || 60;
