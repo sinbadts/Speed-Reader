@@ -348,3 +348,11 @@ body:has(.resume-bar) { padding-bottom: calc(124px + env(safe-area-inset-bottom)
 .set-group > .card:last-child { border-radius: 0 0 14px 14px; }
 .set-group > .card + .card { border-top: 1px solid var(--line); padding-top: 14px; }
 #g-inbox > .card > h2:first-child { display: none; }
+/* Reader: width stepper beside the words menu when Auto is chosen. */
+.quick-width { display: flex; align-items: center; border: 1px solid var(--line); border-radius: 12px; height: 40px; }
+.quick-width[hidden] { display: none; }
+.qw-btn { background: none; border: 0; color: var(--text); font-size: 20px; width: 30px; height: 100%; cursor: pointer; }
+.qw-val { font-size: 14px; min-width: 36px; text-align: center; color: var(--muted); }
+.speed-group.has-qw .check-word { display: none; }
+.speed-group.has-qw { gap: 4px; }
+.speed-group.has-qw select { padding: 6px 4px; }
