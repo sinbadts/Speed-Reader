@@ -697,6 +697,7 @@ async function renderSettings(params = new URLSearchParams()) {
     check('Smart pauses (longer on punctuation, long words, new paragraphs)', 'smartPauses'),
     check('Keep each full name together in one group ("Mr. Darcy", "Elizabeth Bennet")', 'nameGroups'),
     check('Linger on names the first time they appear (again after a day away from the book)', 'nameLinger'),
+    num('How much longer a new name stays up', 'nameLingerPct', 25, 200, 25, '%'),
     check('RSVP: when paused, show the whole page with your place highlighted (tap a word to move there; play returns to RSVP)', 'pausePage'),
     check('RSVP: center the words (the red letter stays in one spot, placed so a typical flash for your words-at-a-time setting sits in the middle)', 'rsvpCenter'),
     (() => {

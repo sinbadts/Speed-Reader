@@ -46,7 +46,7 @@ export async function renderReader(root, docId, mode, navigate) {
     }
     if (!fresh) return 1;
     doc.namesSeen = [...namesSeen];
-    return 1.75;
+    return 1 + (settings.nameLingerPct ?? 75) / 100;
   }
 
   // ----- session tracking -----
