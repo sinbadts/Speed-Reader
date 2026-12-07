@@ -12,7 +12,7 @@ import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js
 import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.19.0';
+export const APP_VERSION = '1.20.0';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -715,7 +715,21 @@ async function renderSettings(params = new URLSearchParams()) {
   theme.value = s.theme;
   theme.addEventListener('change', () => saveSettings({ theme: theme.value }));
 
-  page.append(h('section', { class: 'card' }, h('h2', {}, 'Reading'),
+  // Settings are grouped into sections that open and close (remembered on this phone).
+  // Stored setting names are unchanged.
+  const openGroups = new Set(JSON.parse(localStorage.getItem('speed-reader-open-groups') || '["speed"]'));
+  const group = (id, title, ...children) => {
+    const d = h('details', { class: 'set-group', id: `g-${id}` }, h('summary', {}, h('h2', {}, title)), ...children);
+    d.open = openGroups.has(id);
+    d.addEventListener('toggle', () => {
+      if (d.open) openGroups.add(id); else openGroups.delete(id);
+      localStorage.setItem('speed-reader-open-groups', JSON.stringify([...openGroups]));
+    });
+    return d;
+  };
+  const card = (...children) => h('section', { class: 'card' }, ...children);
+
+  page.append(group('speed', 'Speed and pauses', card(
     paceSlider('Easy speed (articles)', 'easy'),
     paceSlider('Book speed', 'book'),
     paceSlider('Dense speed', 'dense'),
@@ -726,30 +740,29 @@ async function renderSettings(params = new URLSearchParams()) {
       sel.addEventListener('change', () => saveSettings({ chunk: Number(sel.value) }));
       return h('label', { class: 'setting' }, h('span', {}, 'Words at a time (RSVP)'), sel);
     })(),
+    num('Flash width for Auto (share of the screen)', 'autoWidth', 30, 100, 5, '%'),
+    h('p', { class: 'muted small' }, 'Auto fills each flash with as many words as fit this width at your text size, so short words like "a" and "to" ride along instead of flashing alone. Names and numbers still stay whole.'),
     num('Words highlighted (Guide)', 'guideChunk', 1, 8, 1),
     num('Skip buttons jump by', 'skipWords', 5, 50, 5, ' words'),
-    check('Smart pauses (longer on punctuation, long words, new paragraphs)', 'smartPauses'),
+    check('Smart pauses (longer on punctuation, long words, new paragraphs)', 'smartPauses'))));
+
+  page.append(group('names', 'Names and numbers', card(
     check('Keep each full name together in one group ("Mr. Darcy", "Elizabeth Bennet")', 'nameGroups'),
     check('Linger on names the first time they appear (again after a day away from the book)', 'nameLinger'),
     num('How much longer a new name stays up', 'nameLingerPct', 25, 200, 25, '%'),
     check('Linger on numbers (longer for longer numbers) and keep each with its unit ("$4.5 billion", "March 12, 2026")', 'numberLinger'),
     num('How much longer a number stays up', 'numberLingerPct', 25, 200, 25, '%'),
-    check('RSVP: shorten big round numbers (1,250,000 → 1.25M; 1,253,417 stays as written)', 'compactNumbers'),
-    check('RSVP: when paused, show the whole page with your place highlighted (tap a word to move there; play returns to RSVP)', 'pausePage'),
-    check('RSVP: center the words (the red letter stays in one spot, placed so a typical flash for your words-at-a-time setting sits in the middle)', 'rsvpCenter'),
-    (() => {
-      const sel = h('select', { class: 'input' }, READ_FONTS.map(([k, label]) => h('option', { value: k }, label)));
-      sel.value = s.readFont || 'georgia';
-      sel.addEventListener('change', () => saveSettings({ readFont: sel.value }));
-      return h('label', { class: 'setting' }, h('span', {}, 'Reading font'), sel);
-    })(),
-    check('Bold reading text (RSVP and Guide)', 'boldText'),
-    check('RSVP: red focus letter', 'rsvpRed'),
-    check('RSVP: guide marks above and below the red letter', 'rsvpTicks'),
-    check('Offer a comprehension check when I finish', 'quizAfterFinish'),
-    check('In books, pause at the end of each chapter and offer a check', 'chapterCheck')));
-  page.append(h('section', { class: 'card' }, h('h2', {}, 'Look'),
+    check('RSVP: shorten big round numbers (1,250,000 → 1.25M; 1,253,417 stays as written)', 'compactNumbers'))));
+
+  page.append(group('rsvp', 'RSVP look', card(
     num('RSVP word size', 'fontSize', 24, 96, 2, ' px'),
+    check('Red focus letter', 'rsvpRed'),
+    check('Guide marks above and below the red letter', 'rsvpTicks'),
+    check('Center the words (the red letter stays in one spot, placed so a typical flash for your words-at-a-time setting sits in the middle)', 'rsvpCenter'),
+    check('When paused, show the whole page with your place highlighted (tap a word to move there; play returns to RSVP)', 'pausePage'),
+    num('Paused page text size', 'pageFontSize', 12, 32, 1, ' px'))));
+
+  page.append(group('guide', 'Guide look', card(
     num('Guide text size', 'guideFontSize', 14, 48, 1, ' px'),
     (() => {
       const sel = h('select', { class: 'input' }, h('option', { value: 'box' }, 'Box behind the words'), h('option', { value: 'bright' }, 'Bright words, dimmed page'));
@@ -757,10 +770,18 @@ async function renderSettings(params = new URLSearchParams()) {
       sel.addEventListener('change', () => saveSettings({ guideHighlight: sel.value }));
       return h('label', { class: 'setting' }, h('span', {}, 'Guide highlight'), sel);
     })(),
-    num('Guide: brightness of the rest of the page (bright highlight)', 'guideDim', 15, 80, 5, '%'),
-    num('RSVP paused page text size', 'pageFontSize', 12, 32, 1, ' px'),
-    h('p', { class: 'muted small' }, 'You can also change text size while reading: tap Aa at the top of the reading screen.'),
-    h('label', { class: 'setting' }, h('span', {}, 'Theme'), theme)));
+    num('Brightness of the rest of the page (bright highlight)', 'guideDim', 15, 80, 5, '%'))));
+
+  page.append(group('look', 'Font and theme', card(
+    (() => {
+      const sel = h('select', { class: 'input' }, READ_FONTS.map(([k, label]) => h('option', { value: k }, label)));
+      sel.value = s.readFont || 'georgia';
+      sel.addEventListener('change', () => saveSettings({ readFont: sel.value }));
+      return h('label', { class: 'setting' }, h('span', {}, 'Reading font'), sel);
+    })(),
+    check('Bold reading text (RSVP and Guide)', 'boldText'),
+    h('label', { class: 'setting' }, h('span', {}, 'Theme'), theme),
+    h('p', { class: 'muted small' }, 'You can also change text size while reading: tap Aa at the top of the reading screen.'))));
 
   // Backup
   const last = await db.getKV('lastBackupAt', 0);
@@ -776,7 +797,7 @@ async function renderSettings(params = new URLSearchParams()) {
     }
     fileIn.value = '';
   });
-  page.append(h('section', { class: 'card' }, h('h2', {}, 'Backup'),
+  page.append(group('backup', 'Backup', h('section', { class: 'card' },
     h('p', { class: 'small' }, 'iPhone can clear a web app\'s saved data if it is not used for a while. Save a backup to Files or iCloud Drive now and then.'),
     h('p', { class: 'muted small' }, last ? `Last backup: ${new Date(last).toLocaleString()}` : 'No backup yet.'),
     h('div', { class: 'row wrap' },
@@ -787,12 +808,17 @@ async function renderSettings(params = new URLSearchParams()) {
         } catch (e) { modal({ title: 'Backup failed', body: e.message }); }
       } }, 'Save backup…'),
       h('label', { class: 'btn' }, 'Restore from backup…', fileIn)),
-    h('p', { class: 'muted small' }, 'Restoring adds what is missing and never deletes anything.')));
+    h('p', { class: 'muted small' }, 'Restoring adds what is missing and never deletes anything.'))));
 
-  // Safari inbox
-  page.append(await inboxCard());
-  page.append(await aiCard());
-  if (params.get('focus') === 'ai') requestAnimationFrame(() => document.getElementById('ai')?.scrollIntoView());
+  page.append(group('checks', 'Comprehension checks', card(
+    check('Offer a comprehension check when I finish', 'quizAfterFinish'),
+    check('In books, pause at the end of each chapter and offer a check', 'chapterCheck')),
+    await aiCard()));
+  page.append(group('inbox', 'Safari inbox', await inboxCard()));
+  if (params.get('focus') === 'ai') {
+    const g = page.querySelector('#g-checks'); if (g) g.open = true;
+    requestAnimationFrame(() => document.getElementById('ai')?.scrollIntoView());
+  }
 
   let persisted = false;
   try { persisted = navigator.storage && (await navigator.storage.persisted()); } catch (_) { /* ignore */ }

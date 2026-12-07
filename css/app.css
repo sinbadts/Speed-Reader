@@ -335,3 +335,16 @@ body:has(.resume-bar) { padding-bottom: calc(124px + env(safe-area-inset-bottom)
 .panel-delete { color: #d93025; }
 .end-delete { display: block; margin: 0 auto 8px; color: #d93025; }
 .end-delete[hidden] { display: none; }
+
+/* Settings: sections that open and close. */
+.set-group { margin: 0 0 10px; }
+.set-group > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; background: var(--surface); border-radius: 14px; padding: 14px; }
+.set-group > summary::-webkit-details-marker { display: none; }
+.set-group > summary h2 { margin: 0; font-size: 18px; }
+.set-group > summary::after { content: '›'; font-size: 26px; color: var(--muted); transition: transform .2s; }
+.set-group[open] > summary::after { transform: rotate(90deg); }
+.set-group[open] > summary { border-radius: 14px 14px 0 0; }
+.set-group > .card { border-radius: 0; margin: 0; padding-top: 4px; }
+.set-group > .card:last-child { border-radius: 0 0 14px 14px; }
+.set-group > .card + .card { border-top: 1px solid var(--line); padding-top: 14px; }
+#g-inbox > .card > h2:first-child { display: none; }
