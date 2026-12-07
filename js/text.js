@@ -82,7 +82,10 @@ const STARTERS = new Set(`the a an and but or so yet for nor if when while after
 without into onto over under about between through during this that these those there here then now it its he she they we you
 his her their our my your what why how where who whom which some many most all any each every no not one two three yes oh
 once still also even just only though although because unless until meanwhile however instead later today yesterday tomorrow
-perhaps maybe well still last next first new old`.split(/\s+/));
+perhaps maybe well still last next first new old top other several both few more such much another big small
+high low great good best major senior former chief local national global recent early late young top-level more than
+like unlike despite against among across along around beyond within toward towards upon according asked said says
+whether either neither nor`.split(/\s+/));
 
 // If word i looks like a proper name (capitalized, not starting a sentence, not ALL CAPS, not a
 // common capitalized word), returns a lower-case key for it ("Darcy's" → "darcy"); otherwise null.
@@ -126,15 +129,19 @@ export function findNames(words, paraEnd) {
     const k = capKey(words[i]);
     if (!k || cands.has(k) || lower.has(k) || STARTERS.has(k) || NOT_NAMES.has(k) || paraEnd[i]) continue;
     if (/[^\p{L}]$/u.test(words[i]) || !/\p{Ll}/u.test(words[i])) continue;
-    const next = capKey(words[i + 1]);
+    let n = i + 1;
+    while (n + 1 < words.length && n - i < 4 && /^(de|van|von|der|den|da|di|du|del|della|bin|ibn|al|la|le)$/i.test(words[n])) n++;
+    const next = capKey(words[n]);
     if (next && cands.has(next)) cands.add(k);
   }
   return cands;
 }
 
 // Titles that belong with the name after them ("Mr. Darcy", "Sir William Lucas").
-const TITLE = /^(mr|mrs|ms|dr|st|messrs|col|capt|gen|lt|sgt|rev|prof)\.?$|^(miss|sir|lady|lord|madam|madame|mme|mlle|captain|colonel|general|major|doctor|uncle|aunt|cousin|king|queen|prince|princess|count|countess|duke|duchess|father|mother|sister|brother)$/i;
-const PARTICLE = /^(de|van|von|du|der|di|da|le|la|del)$/i;
+const TITLE = /^(mr|mrs|ms|dr|st|messrs|col|capt|gen|lt|sgt|rev|prof)\.?$|^(miss|sir|lady|lord|madam|madame|mme|mlle|captain|colonel|general|major|doctor|uncle|aunt|cousin|king|queen|prince|princess|count|countess|duke|duchess|father|mother|sister|brother|president|vice|prime|minister|senator|governor|secretary|chancellor|justice|judge|mayor|chairman|chairwoman|ambassador|admiral|pope|saint|emperor|empress|sheikh|representative|rep\.|sen\.|gov\.|pres\.)$/i;
+const PARTICLE = /^(de|van|von|du|der|den|di|da|le|la|del|della|dei|des|dos|das|do|ter|ten|zu|af|av|bin|ibn|ben|abu|al|el|y)$/i;
+// Joined prefixes that start with a small letter: "al-Assad", "d'Artagnan".
+const PREFIXED = /^(al|el|ad|as|ash|at|az|bin|ibn|ben|abu|d|l|o)[-'’]\p{Lu}/u;
 
 // How many words, starting at i, make up one person's full name ("Mr. Darcy",
 // "Elizabeth Bennet", "Lady Catherine de Bourgh"); 0 if no name starts at i.
@@ -144,14 +151,20 @@ export function nameRunLength(words, paraEnd, names, i) {
   const isName = (k) => { const key = capKey(words[k]); return !!key && names.has(key); };
   // Part of a proper noun: a known name, or a capitalized word mid-sentence ("New" in "New York",
   // "States" in "United States").
-  const capOK = (k) => isName(k) || nameKey(words, paraEnd, k) !== null;
   const stops = (k) => paraEnd[k] || /[^\p{L}.]$|['’]s$/iu.test(words[k]) || (/\.$/.test(words[k]) && !TITLE.test(bare(words[k])));
+  const capOK = (k) => isName(k) || nameKey(words, paraEnd, k) !== null || (k > i && PREFIXED.test(bare(words[k])));
+  // "von der" in "Ursula von der Leyen": small words between two parts of a name.
+  const particlesThenName = (k) => {
+    let m = k;
+    while (m < words.length && PARTICLE.test(bare(words[m])) && !stops(m)) m++;
+    return m > k && m < words.length && capOK(m);
+  };
   let j = i, nameWords = 0, titled = false;
   while (j < words.length) {
     const w = bare(words[j]);
     if (capOK(j)) { if (isName(j) || titled) nameWords++; }
     else if (TITLE.test(w) && /^\p{Lu}/u.test(w) && j + 1 < words.length && !stops(j)) { titled = true; /* "Mrs. Long" */ }
-    else if (j > i && PARTICLE.test(w) && j + 1 < words.length && capOK(j + 1) && !stops(j)) { /* de, van… */ }
+    else if (j > i && PARTICLE.test(w) && particlesThenName(j)) { /* de, van, von der… */ }
     else break;
     j++;
     if (stops(j - 1)) break;
@@ -159,6 +172,13 @@ export function nameRunLength(words, paraEnd, names, i) {
   // Drop trailing titles/particles that weren't followed by a name.
   while (j > i && !capOK(j - 1)) j--;
   return nameWords ? j - i : 0;
+}
+
+// How many title words ("Prime Minister", "Mr.") open the name that starts at i.
+export function leadingTitles(words, i, run) {
+  let t = 0;
+  while (t < run - 1 && TITLE.test(words[i + t].replace(/^[^\p{L}]+/u, ''))) t++;
+  return t;
 }
 
 // Lower-case key of word w if it is written capitalized ("Darcy's" → "darcy").
