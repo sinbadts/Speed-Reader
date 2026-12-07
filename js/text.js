@@ -109,6 +109,32 @@ export function findNames(words, paraEnd) {
   return cands;
 }
 
+// Titles that belong with the name after them ("Mr. Darcy", "Sir William Lucas").
+const TITLE = /^(mr|mrs|ms|dr|st|messrs|col|capt|gen|lt|sgt|rev|prof)\.?$|^(miss|sir|lady|lord|madam|madame|mme|mlle|captain|colonel|general|major|doctor|uncle|aunt|cousin|king|queen|prince|princess|count|countess|duke|duchess|father|mother|sister|brother)$/i;
+const PARTICLE = /^(de|van|von|du|der|di|da|le|la|del)$/i;
+
+// How many words, starting at i, make up one person's full name ("Mr. Darcy",
+// "Elizabeth Bennet", "Lady Catherine de Bourgh"); 0 if no name starts at i.
+// A run stops after a word with punctuation ("Bennet," "Darcy's") or at a paragraph end.
+export function nameRunLength(words, paraEnd, names, i) {
+  const bare = (w) => w.replace(/^[^\p{L}]+/u, '');
+  const isName = (k) => { const key = capKey(words[k]); return !!key && names.has(key); };
+  const stops = (k) => paraEnd[k] || /[^\p{L}.]$|['’]s$/iu.test(words[k]) || (/\.$/.test(words[k]) && !TITLE.test(bare(words[k])));
+  let j = i, nameWords = 0;
+  while (j < words.length) {
+    const w = bare(words[j]);
+    if (isName(j)) nameWords++;
+    else if (TITLE.test(w) && /^\p{Lu}/u.test(w) && j + 1 < words.length && !stops(j)) { /* title, needs a name next */ }
+    else if (nameWords && PARTICLE.test(w) && j + 1 < words.length && isName(j + 1) && !stops(j)) { /* de, van… */ }
+    else break;
+    j++;
+    if (stops(j - 1)) break;
+  }
+  // Drop trailing titles/particles that weren't followed by a name.
+  while (j > i && !isName(j - 1)) j--;
+  return nameWords ? j - i : 0;
+}
+
 // Lower-case key of word w if it is written capitalized ("Darcy's" → "darcy").
 export function capKey(w) {
   const core = w.replace(/^[^\p{L}]+|[^\p{L}'’-]+$/gu, '').replace(/['’]s$/i, '');

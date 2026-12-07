@@ -1,6 +1,6 @@
 // Reading screen: RSVP mode and Guide mode share one engine (Pacer).
 import { db, uid } from './db.js';
-import { tokenize, sentenceStart, formatDuration, docKind, findNames, capKey } from './text.js';
+import { tokenize, sentenceStart, formatDuration, docKind, findNames, capKey, nameRunLength } from './text.js';
 import { chosenModel, modelInfo, estimateSummaryCost, summarize, money } from './ai.js';
 import { Pacer, splitForDisplay } from './rsvp.js';
 import { h, modal, toast, getSettings, saveSettings, getPaces, READ_FONTS, readFontStack } from './ui.js';
@@ -26,9 +26,18 @@ export async function renderReader(root, docId, mode, navigate) {
   if (!doc.namesSeen || !doc.lastReadAt || Date.now() - doc.lastReadAt > DAY) doc.namesSeen = [];
   const namesSeen = new Set(doc.namesSeen);
   let names = null; // found on first use (or shortly after opening)
-  setTimeout(() => { if (!names && settings.nameLinger !== false) names = findNames(words, paraEnd); }, 800);
+  setTimeout(() => { if (!names && (settings.nameLinger !== false || settings.nameGroups !== false)) names = findNames(words, paraEnd); }, 800);
+  // RSVP and Guide: a person's full name ("Mr. Darcy") is shown as its own group.
+  const runCache = new Map();
+  function nameRun(i) {
+    if (settings.nameGroups === false) return 0;
+    if (!names) names = findNames(words, paraEnd);
+    let r = runCache.get(i);
+    if (r === undefined) { r = nameRunLength(words, paraEnd, names, i); runCache.set(i, r); }
+    return r;
+  }
   function nameLinger(g) {
-    if (mode !== 'rsvp' || settings.nameLinger === false) return 1;
+    if (settings.nameLinger === false) return 1;
     if (!names) names = findNames(words, paraEnd);
     let fresh = false;
     for (let k = g.start; k < g.next; k++) {
@@ -662,6 +671,7 @@ export async function renderReader(root, docId, mode, navigate) {
       onEnd: finished,
     });
     pacer.extraDelay = nameLinger;
+    pacer.nameRun = nameRun;
     pacer.limitGroup = (i, n, auto) => (mode === 'guide' ? sameLineCount(i, n) : auto ? widthCount(i, n) : n);
     if (mode === 'rsvp') fitRsvpSize();
     pacer.show();

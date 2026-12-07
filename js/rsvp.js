@@ -25,12 +25,23 @@ export class Pacer {
     // chunk 0 = "Auto": as many words (up to 6) as fit a steady width; limitGroup decides.
     const auto = (this.settings.chunk | 0) === 0;
     let n = auto ? 6 : Math.max(1, this.settings.chunk | 0);
+    // Names: a person's full name is never split across groups, and a group never holds two
+    // people's names. A name longer than the setting still shows whole (nameRun gives its length).
+    const run = this.nameRun ? this.nameRun(i) : 0;
     if (this.limitGroup && n > 1) n = Math.max(1, Math.min(n, this.limitGroup(i, n, auto)));
+    n = Math.max(n, run);
     const out = [];
     let j = i;
+    let hasName = run > 0;
     while (j < this.words.length && out.length < n) {
+      if (j >= i + run && this.nameRun) {
+        const r = this.nameRun(j);
+        if (r && (hasName || out.length + r > n)) break; // that name goes in the next group
+        if (r) { hasName = true; for (let k = 0; k < r - 1; k++) out.push(this.words[j++]); }
+      }
+      const inName = j < i + run;
       out.push(this.words[j]);
-      if (this.paraEnd[j] || SENTENCE_END.test(this.words[j])) { j++; break; }
+      if (!inName && (this.paraEnd[j] || SENTENCE_END.test(this.words[j]))) { j++; break; }
       j++;
     }
     return { words: out, start: i, next: j, endsParagraph: !!this.paraEnd[j - 1] };
