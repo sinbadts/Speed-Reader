@@ -139,7 +139,7 @@ export function findNames(words, paraEnd) {
 
 // Titles that belong with the name after them ("Mr. Darcy", "Sir William Lucas").
 const TITLE = /^(mr|mrs|ms|dr|st|messrs|col|capt|gen|lt|sgt|rev|prof)\.?$|^(miss|sir|lady|lord|madam|madame|mme|mlle|captain|colonel|general|major|doctor|uncle|aunt|cousin|king|queen|prince|princess|count|countess|duke|duchess|father|mother|sister|brother|president|vice|prime|minister|senator|governor|secretary|chancellor|justice|judge|mayor|chairman|chairwoman|ambassador|admiral|pope|saint|emperor|empress|sheikh|representative|rep\.|sen\.|gov\.|pres\.)$/i;
-const PARTICLE = /^(de|van|von|du|der|den|di|da|le|la|del|della|dei|des|dos|das|do|ter|ten|zu|af|av|bin|ibn|ben|abu|al|el|y)$/i;
+const PARTICLE = /^(of|de|van|von|du|der|den|di|da|le|la|del|della|dei|des|dos|das|do|ter|ten|zu|af|av|bin|ibn|ben|abu|al|el|y)$/i;
 // Joined prefixes that start with a small letter: "al-Assad", "d'Artagnan".
 const PREFIXED = /^(al|el|ad|as|ash|at|az|bin|ibn|ben|abu|d|l|o)[-'’]\p{Lu}/u;
 
@@ -151,7 +151,13 @@ export function nameRunLength(words, paraEnd, names, i) {
   const isName = (k) => { const key = capKey(words[k]); return !!key && names.has(key); };
   // Part of a proper noun: a known name, or a capitalized word mid-sentence ("New" in "New York",
   // "States" in "United States").
-  const stops = (k) => paraEnd[k] || /[^\p{L}.]$|['’]s$/iu.test(words[k]) || (/\.$/.test(words[k]) && !TITLE.test(bare(words[k])));
+  const stops = (k) => {
+    const w = words[k];
+    if (paraEnd[k]) return true;
+    // "Employees’ Retirement System": a plural possessive inside a name doesn't end it.
+    if (/s['’]$/u.test(w) && k + 1 < words.length && /^\p{Lu}/u.test(words[k + 1]) && nameKey(words, paraEnd, k + 1) !== null) return false;
+    return /[^\p{L}.]$|['’]s$/iu.test(w) || (/\.$/.test(w) && !TITLE.test(bare(w)));
+  };
   const capOK = (k) => isName(k) || nameKey(words, paraEnd, k) !== null || (k > i && PREFIXED.test(bare(words[k])));
   // "von der" in "Ursula von der Leyen": small words between two parts of a name.
   const particlesThenName = (k) => {
@@ -173,6 +179,9 @@ export function nameRunLength(words, paraEnd, names, i) {
   while (j > i && !capOK(j - 1)) j--;
   return nameWords ? j - i : 0;
 }
+
+// Small joining words inside a name ("of", "von", "de"): a split never leaves one at the end of a piece.
+export function isNameJoiner(w) { return PARTICLE.test(w.replace(/^[^\p{L}]+/u, '')); }
 
 // How many title words ("Prime Minister", "Mr.") open the name that starts at i.
 export function leadingTitles(words, i, run) {

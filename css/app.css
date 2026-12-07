@@ -111,7 +111,7 @@ body.reading { padding-bottom: 0; }
   font-family: var(--read-font, Georgia, "Iowan Old Style", "Times New Roman", serif); font-size: 44px; line-height: 1.3; padding: 18px 0;
   overflow: hidden;
 }
-.w-left { text-align: right; overflow: visible; }
+.w-left { display: flex; justify-content: flex-end; overflow: visible; } /* flex-end: text wider than its cell spills left, not over the red letter */
 .w-right { text-align: left; }
 .w-focal { color: var(--focal); }
 .tick { position: absolute; left: 50%; width: 2px; height: 14px; background: var(--muted); transform: translateX(-1px); }
