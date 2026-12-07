@@ -54,6 +54,7 @@ export const DEFAULT_SETTINGS = {
   chunk: 1, // 0 = Auto width
   autoWidth: 60, // Auto width: % of the screen each flash fills
   smartPauses: true,
+  nameLinger: true, // RSVP: show a name longer the first time it appears in a book
   fontSize: 44, // RSVP word size in px
   guideFontSize: 20,
   pageFontSize: 16, // RSVP paused-page text size
