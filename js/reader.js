@@ -380,8 +380,21 @@ export async function renderReader(root, docId, mode, navigate) {
     if (!first) return;
     const box = guideBox.getBoundingClientRect();
     const rel = first.getBoundingClientRect().top - box.top;
-    const target = box.height * at;
     const lineTop = guideBox.scrollTop + rel;
+    // "Page" (default): while playing, the text stays still and the highlight moves down the
+    // lines. Only when it nears the bottom does the text jump once, like turning a page,
+    // keeping the last two lines at the top so your eyes find their place.
+    if (smooth && settings.guideScroll !== 'center') {
+      const lh = first.getBoundingClientRect().height || 24;
+      // Turn when the highlight moves onto a line whose bottom is past the chosen height
+      // (guidePageAt, default 80%) or off-screen; never later than the last full line.
+      const limit = Math.min(box.height * (settings.guidePageAt || 80) / 100, box.height - lh * 0.5);
+      if (rel >= 0 && rel + lh <= limit) return;
+      lastLineTop = lineTop;
+      guideBox.scrollTo({ top: Math.max(0, lineTop - lh * 2.2), behavior: 'auto' });
+      return;
+    }
+    const target = box.height * at;
     if (Math.abs(rel - target) < 2 || (smooth && lineTop === lastLineTop)) return;
     lastLineTop = lineTop;
     guideBox.scrollTo({ top: lineTop - target, behavior: smooth ? 'smooth' : 'auto' });

@@ -12,7 +12,7 @@ import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js
 import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.24.0';
+export const APP_VERSION = '1.25.1';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -772,6 +772,14 @@ async function renderSettings(params = new URLSearchParams()) {
 
   page.append(group('guide', 'Guide look', card(
     num('Guide text size', 'guideFontSize', 14, 48, 1, ' px'),
+    (() => {
+      const sel = h('select', { class: 'input' }, h('option', { value: 'page' }, 'Page by page'), h('option', { value: 'center' }, 'Keep line centered'));
+      sel.value = s.guideScroll || 'page';
+      sel.addEventListener('change', () => saveSettings({ guideScroll: sel.value }));
+      return h('label', { class: 'setting' }, h('span', {}, 'Text movement while reading'), sel);
+    })(),
+    num('Page turn at (page by page)', 'guidePageAt', 60, 95, 5, '%'),
+    h('p', { class: 'muted small' }, 'Page by page: the text stays still and the highlight moves down; when it reaches the page-turn height (80% = four fifths of the way down) the page turns, keeping the last two lines for your place. Keep line centered: the text scrolls so the highlight stays a third of the way down.'),
     (() => {
       const sel = h('select', { class: 'input' }, h('option', { value: 'box' }, 'Box behind the words'), h('option', { value: 'bright' }, 'Bright words, dimmed page'));
       sel.value = s.guideHighlight || 'box';
