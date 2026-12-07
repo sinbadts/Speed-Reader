@@ -1,6 +1,6 @@
 // Reading screen: RSVP mode and Guide mode share one engine (Pacer).
 import { db, uid } from './db.js';
-import { tokenize, sentenceStart, formatDuration, docKind, findNames, capKey, nameRunLength, leadingTitles } from './text.js';
+import { tokenize, sentenceStart, formatDuration, docKind, findNames, capKey, nameRunLength, leadingTitles, numberRunLength, digitCount, compactNumber } from './text.js';
 import { chosenModel, modelInfo, estimateSummaryCost, summarize, money } from './ai.js';
 import { Pacer, splitForDisplay } from './rsvp.js';
 import { h, modal, toast, getSettings, saveSettings, getPaces, READ_FONTS, readFontStack } from './ui.js';
@@ -45,6 +45,21 @@ export async function renderReader(root, docId, mode, navigate) {
     }
     return r;
   }
+  // Numbers: a number stays with its unit or date ("$4.5 billion", "March 12, 2026"), and every
+  // number gets a pause that grows with its length.
+  function numberRun(i) {
+    if (settings.numberLinger === false) return 0;
+    return numberRunLength(words, paraEnd, i);
+  }
+  const groupRun = (i) => nameRun(i) || numberRun(i);
+  function numberLinger(g) {
+    if (settings.numberLinger === false) return 1;
+    const d = digitCount(words.slice(g.start, g.next));
+    if (!d) return 1;
+    // 1–2 digits get about half the extra time; 8 or more digits get twice the extra time.
+    return 1 + ((settings.numberLingerPct ?? 50) / 100) * Math.min(2, 0.4 + d / 5);
+  }
+  const lingerFor = (g) => Math.max(nameLinger(g), numberLinger(g));
   function nameLinger(g) {
     if (settings.nameLinger === false) return 1;
     if (!names) names = findNames(words, paraEnd);
@@ -383,7 +398,7 @@ export async function renderReader(root, docId, mode, navigate) {
   }
 
   function showRsvp(g) {
-    const parts = splitForDisplay(g.words);
+    const parts = splitForDisplay(settings.compactNumbers === false ? g.words : g.words.map(compactNumber));
     left.textContent = parts.left;
     focal.textContent = parts.focal;
     right.textContent = parts.right;
@@ -679,8 +694,8 @@ export async function renderReader(root, docId, mode, navigate) {
       },
       onEnd: finished,
     });
-    pacer.extraDelay = nameLinger;
-    pacer.nameRun = nameRun;
+    pacer.extraDelay = lingerFor;
+    pacer.nameRun = groupRun;
     pacer.limitGroup = (i, n, auto) => (mode === 'guide' ? sameLineCount(i, n) : auto ? widthCount(i, n) : n);
     if (mode === 'rsvp') fitRsvpSize();
     pacer.show();

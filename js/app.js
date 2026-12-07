@@ -12,7 +12,7 @@ import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js
 import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.17.1';
+export const APP_VERSION = '1.18.0';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -698,6 +698,9 @@ async function renderSettings(params = new URLSearchParams()) {
     check('Keep each full name together in one group ("Mr. Darcy", "Elizabeth Bennet")', 'nameGroups'),
     check('Linger on names the first time they appear (again after a day away from the book)', 'nameLinger'),
     num('How much longer a new name stays up', 'nameLingerPct', 25, 200, 25, '%'),
+    check('Linger on numbers (longer for longer numbers) and keep each with its unit ("$4.5 billion", "March 12, 2026")', 'numberLinger'),
+    num('How much longer a number stays up', 'numberLingerPct', 25, 200, 25, '%'),
+    check('RSVP: shorten big round numbers (1,250,000 → 1.25M; 1,253,417 stays as written)', 'compactNumbers'),
     check('RSVP: when paused, show the whole page with your place highlighted (tap a word to move there; play returns to RSVP)', 'pausePage'),
     check('RSVP: center the words (the red letter stays in one spot, placed so a typical flash for your words-at-a-time setting sits in the middle)', 'rsvpCenter'),
     (() => {

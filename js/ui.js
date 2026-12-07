@@ -56,7 +56,10 @@ export const DEFAULT_SETTINGS = {
   smartPauses: true,
   nameGroups: true, // RSVP: show a full name ("Mr. Darcy") as its own group
   nameLingerPct: 75, // extra time for a new name, % (75 = 1.75x)
-  nameLinger: true, // RSVP: show a name longer the first time it appears in a book
+  nameLinger: true,
+  numberLinger: true, // pause on every number (longer for longer numbers); keep it with its unit
+  numberLingerPct: 50,
+  compactNumbers: true, // RSVP: 1,250,000 → 1.25M // RSVP: show a name longer the first time it appears in a book
   fontSize: 44, // RSVP word size in px
   guideFontSize: 20,
   pageFontSize: 16, // RSVP paused-page text size

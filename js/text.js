@@ -181,6 +181,51 @@ export function leadingTitles(words, i, run) {
   return t;
 }
 
+// ----- numbers -----
+const MONTH = /^(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)\.?$/i;
+const UNIT = /^(hundred|thousand|million|billion|trillion|percent|per|cent|dollars?|euros?|pounds?|yen|yuan|pesos?|rupees?|cents?|%|km|kg|mph|miles?|feet|ft|meters?|metres?|kilometers?|degrees?|bn|m|k)$/i;
+
+// How many words, starting at i, make up one number with its unit or date:
+// "$4.5 billion", "37 percent", "March 12, 2026". 0 if no number starts at i.
+export function numberRunLength(words, paraEnd, i) {
+  const core = (w) => w.replace(/^[^\p{L}\d]+|[^\p{L}\d%]+$/gu, '');
+  const ends = (k) => paraEnd[k] || /[^\p{L}\d%]$/u.test(words[k]);
+  let j = i;
+  const date = MONTH.test(core(words[i])) && i + 1 < words.length && !ends(i) && /^\d{1,2}(st|nd|rd|th)?$/.test(core(words[i + 1]));
+  if (date) j++;
+  else if (!/\d/.test(words[i])) return 0;
+  j++; // the number itself
+  if (date) {
+    if (/,$/.test(words[j - 1]) && !paraEnd[j - 1] && j < words.length && /^\d{4}$/.test(core(words[j]))) j++;
+  } else {
+    while (!ends(j - 1) && j < words.length && UNIT.test(core(words[j]))) j++;
+  }
+  return j - i;
+}
+
+// Total digits in the numbers among these words (0 if none).
+export function digitCount(ws) {
+  let n = 0;
+  for (const w of ws) n += (w.match(/\d/g) || []).length;
+  return n;
+}
+
+// "1,250,000" → "1.25M", "$3,400,000,000" → "$3.4B", "12,000" → "12K". Only numbers written with
+// comma groups, 10,000 or more, and only when nothing is lost (1,253,417 stays as it is).
+export function compactNumber(w) {
+  const m = /^([^\d]*?)(\d{1,3}(?:,\d{3})+)(?!\.\d)([^\d]*)$/.exec(w);
+  if (!m) return w;
+  const v = Number(m[2].replace(/,/g, ''));
+  if (!(v >= 10000)) return w;
+  for (const [unit, sfx] of [[1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'K']]) {
+    if (v < unit) continue;
+    if (v % (unit / 100) !== 0) return w; // would need more than 2 decimals
+    const x = (v / unit).toFixed(2).replace(/\.?0+$/, '');
+    return `${m[1]}${x}${sfx}${m[3]}`;
+  }
+  return w;
+}
+
 // Lower-case key of word w if it is written capitalized ("Darcy's" → "darcy").
 export function capKey(w) {
   const core = w.replace(/^[^\p{L}]+|[^\p{L}'’-]+$/gu, '').replace(/['’]s$/i, '');
