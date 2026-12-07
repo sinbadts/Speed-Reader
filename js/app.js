@@ -7,12 +7,12 @@ import { renderStats } from './stats.js';
 import { buildQuiz } from './quiz.js';
 import { MODELS, DEFAULT_MODEL, MAX_WORDS, modelInfo, chosenModel, questionCount, estimateCost, money, makeQuestions, gradeAnswers, testSetup } from './ai.js';
 import { exportBackup, importBackup } from './backup.js';
-import { h, toast, modal, getSettings, saveSettings, applyTheme, getPaces, READ_FONTS } from './ui.js';
+import { h, toast, modal, deleteDocWithUndo, getSettings, saveSettings, applyTheme, getPaces, READ_FONTS } from './ui.js';
 import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js';
 import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.18.0';
+export const APP_VERSION = '1.19.0';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -181,15 +181,56 @@ async function renderLibrary() {
     const leftMs = ((d.wordCount - d.position) / settings.wpm) * 60000;
     const status = d.finishedAt && pct >= 99 ? 'Finished' : `${pct}% · ${formatDuration(leftMs)} left`;
     const open = () => navigate(`#/${d.lastMode === 'guide' ? 'guide' : 'read'}/${d.id}`);
-    list.append(h('li', { class: `doc kind-${kind}` },
+    const li = h('li', { class: `doc kind-${kind}` },
       h('button', { class: 'doc-main', onclick: open },
         h('div', { class: 'doc-title' }, d.title),
         h('div', { class: 'doc-meta' }, h('span', { class: 'kind-tag' }, kind === 'book' ? 'Book' : 'Article'), ` · ${d.wordCount.toLocaleString()} words · ${status}`),
         h('div', { class: 'bar' }, h('div', { class: 'bar-fill', style: { width: pct + '%' } }))),
-      h('button', { class: 'doc-more', 'aria-label': 'More options', onclick: () => docMenu(d) }, '⋯')));
+      h('button', { class: 'doc-more', 'aria-label': 'More options', onclick: () => docMenu(d) }, '⋯'));
+    list.append(swipeToDelete(li, d));
   }
   page.append(list);
   view.append(page);
+}
+
+// Swipe a library row left to show Delete (the iOS way); a long swipe deletes at once.
+// Every delete can be undone from the message at the bottom for 10 seconds.
+function swipeToDelete(li, d) {
+  const W = 88;
+  const delBtn = h('button', { class: 'swipe-del', 'aria-label': `Delete ${d.title}` }, 'Delete');
+  const wrap = h('li', { class: 'swipe' }, delBtn);
+  wrap.append(h('div', { class: 'swipe-front' }, ...li.childNodes));
+  wrap.className = `swipe ${li.className}`;
+  const front = wrap.querySelector('.swipe-front');
+  let x0 = 0, y0 = 0, dx = 0, base = 0, dragging = false, decided = false, open = false;
+  const set = (x, anim) => { front.style.transition = anim ? 'transform .2s ease' : 'none'; front.style.transform = x ? `translateX(${x}px)` : ''; };
+  const close = () => { open = false; set(0, true); };
+  const remove = () => deleteDocWithUndo(d.id, { onDone: route, onUndo: route });
+  delBtn.addEventListener('click', remove);
+  front.addEventListener('touchstart', (e) => {
+    const t = e.touches[0]; x0 = t.clientX; y0 = t.clientY; dx = 0; base = open ? -W : 0; dragging = false; decided = false;
+    for (const o of document.querySelectorAll('.swipe.is-open')) if (o !== wrap) o.dispatchEvent(new Event('swipeclose'));
+  }, { passive: true });
+  front.addEventListener('touchmove', (e) => {
+    const t = e.touches[0]; const mx = t.clientX - x0, my = t.clientY - y0;
+    if (!decided) { if (Math.abs(mx) < 8 && Math.abs(my) < 8) return; decided = true; dragging = Math.abs(mx) > Math.abs(my); }
+    if (!dragging) return;
+    e.preventDefault();
+    dx = Math.min(0, base + mx);
+    set(dx, false);
+  }, { passive: false });
+  front.addEventListener('touchend', () => {
+    if (!dragging) return;
+    const full = wrap.clientWidth * 0.6;
+    if (dx < -full) { set(-wrap.clientWidth, true); remove(); }
+    else if (dx < -W / 2) { open = true; set(-W, true); }
+    else close();
+    wrap.classList.toggle('is-open', open);
+  });
+  // A tap on an open row closes it instead of opening the item.
+  front.addEventListener('click', (e) => { if (open || dragging) { e.stopPropagation(); e.preventDefault(); if (open) { close(); wrap.classList.remove('is-open'); } dragging = false; } }, true);
+  wrap.addEventListener('swipeclose', () => { close(); wrap.classList.remove('is-open'); });
+  return wrap;
 }
 
 // A book: has chapters, came from Gutenberg or an EPUB/PDF file, or is long. Can be overridden.
@@ -234,12 +275,7 @@ async function docMenu(d) {
     await db.put('docs', full);
     route();
   } else if (choice === 'delete') {
-    const ok = await modal({
-      title: 'Delete this item?',
-      body: `"${d.title}" will be removed from this phone. Your reading stats are kept. This cannot be undone unless it is in a backup file.`,
-      buttons: [{ label: 'Keep it', value: false, primary: true }, { label: 'Delete', value: true, danger: true }],
-    });
-    if (ok) { await db.del('docs', d.id); toast('Deleted.'); route(); }
+    await deleteDocWithUndo(d.id, { onDone: route, onUndo: route });
   }
 }
 

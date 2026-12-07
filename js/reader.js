@@ -3,7 +3,7 @@ import { db, uid } from './db.js';
 import { tokenize, sentenceStart, formatDuration, docKind, findNames, capKey, nameRunLength, leadingTitles, numberRunLength, digitCount, compactNumber } from './text.js';
 import { chosenModel, modelInfo, estimateSummaryCost, summarize, money } from './ai.js';
 import { Pacer, splitForDisplay } from './rsvp.js';
-import { h, modal, toast, getSettings, saveSettings, getPaces, READ_FONTS, readFontStack } from './ui.js';
+import { h, modal, toast, deleteDocWithUndo, getSettings, saveSettings, getPaces, READ_FONTS, readFontStack } from './ui.js';
 
 export async function renderReader(root, docId, mode, navigate) {
   const doc = await db.get('docs', docId);
@@ -82,8 +82,9 @@ export async function renderReader(root, docId, mode, navigate) {
   let carriedMs = 0;
   let pacer = null;
 
+  let deleted = false;
   async function persist() {
-    if (!pacer) return;
+    if (!pacer || deleted) return;
     doc.position = pacer.index;
     doc.lastReadAt = Date.now();
     await db.put('docs', doc);
@@ -1034,7 +1035,21 @@ export async function renderReader(root, docId, mode, navigate) {
     draw();
     const settingsLink = h('a', { class: 'btn panel-settings', href: `#/settings?back=${mode === 'guide' ? 'guide' : 'read'}/${docId}` }, '⚙ Settings');
     settingsLink.addEventListener('click', () => document.querySelector('.modal-backdrop')?.remove());
-    const shown = modal({ title: doc.title, body: h('div', { class: 'panel' }, settingsLink, tabs.length > 1 ? h('div', { class: 'segs' }, tabBtns) : '', body), buttons: [{ label: 'Close', value: null }] });
+    const delLink = h('button', { class: 'btn panel-delete' }, '🗑 Delete');
+    delLink.addEventListener('click', async () => {
+      document.querySelector('.modal-backdrop')?.remove();
+      const ok = await modal({
+        title: 'Delete this item?',
+        body: `"${doc.title}" will be removed from the Library. You can undo for 10 seconds. Reading stats are kept.`,
+        buttons: [{ label: 'Keep it', value: false, primary: true }, { label: 'Delete', value: true, danger: true }],
+      });
+      if (!ok) return;
+      await persist(); // save your place so Undo brings it back
+      deleted = true;
+      pacer.pause();
+      await deleteDocWithUndo(docId, { onDone: () => navigate('#/'), onUndo: () => navigate('#/') });
+    });
+    const shown = modal({ title: doc.title, body: h('div', { class: 'panel' }, h('div', { class: 'panel-top' }, settingsLink, delLink), tabs.length > 1 ? h('div', { class: 'segs' }, tabBtns) : '', body), buttons: [{ label: 'Close', value: null }] });
     await shown;
     if (was) pacer.play();
   }

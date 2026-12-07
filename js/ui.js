@@ -138,3 +138,16 @@ export const READ_FONTS = [
   ['verdana', 'Verdana (wide)', 'Verdana, Tahoma, sans-serif'],
 ];
 export function readFontStack(key) { return (READ_FONTS.find(([k]) => k === key) || READ_FONTS[0])[2]; }
+
+// Delete a library item, with an Undo button for 10 seconds. Undo puts back the whole saved
+// item: place, bookmarks, names seen. Reading stats are never deleted.
+export async function deleteDocWithUndo(id, { onDone, onUndo } = {}) {
+  const full = await db.get('docs', id);
+  if (!full) return;
+  await db.del('docs', id);
+  if (onDone) onDone();
+  toast(`Deleted "${full.title.length > 40 ? full.title.slice(0, 38) + '…' : full.title}".`, {
+    action: 'Undo', ms: 10000,
+    onAction: async () => { await db.put('docs', full); toast('Restored.', { ms: 1500 }); if (onUndo) onUndo(); },
+  });
+}
