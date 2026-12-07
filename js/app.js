@@ -193,7 +193,7 @@ async function renderLibrary() {
   view.append(page);
 }
 
-// Swipe a library row left to show Delete (the iOS way); a long swipe deletes at once.
+// Swipe a library row right to show Delete (Dan's choice); a long swipe deletes at once.
 // Every delete can be undone from the message at the bottom for 10 seconds.
 function swipeToDelete(li, d) {
   const W = 88;
@@ -204,11 +204,11 @@ function swipeToDelete(li, d) {
   const front = wrap.querySelector('.swipe-front');
   let x0 = 0, y0 = 0, dx = 0, base = 0, dragging = false, decided = false, open = false;
   const set = (x, anim) => { front.style.transition = anim ? 'transform .2s ease' : 'none'; front.style.transform = x ? `translateX(${x}px)` : ''; };
-  const close = () => { open = false; set(0, true); };
+  const close = () => { open = false; wrap.classList.remove('is-open'); set(0, true); };
   const remove = () => deleteDocWithUndo(d.id, { onDone: route, onUndo: route });
   delBtn.addEventListener('click', remove);
   front.addEventListener('touchstart', (e) => {
-    const t = e.touches[0]; x0 = t.clientX; y0 = t.clientY; dx = 0; base = open ? -W : 0; dragging = false; decided = false;
+    const t = e.touches[0]; x0 = t.clientX; y0 = t.clientY; dx = 0; base = open ? W : 0; dragging = false; decided = false;
     for (const o of document.querySelectorAll('.swipe.is-open')) if (o !== wrap) o.dispatchEvent(new Event('swipeclose'));
   }, { passive: true });
   front.addEventListener('touchmove', (e) => {
@@ -216,20 +216,18 @@ function swipeToDelete(li, d) {
     if (!decided) { if (Math.abs(mx) < 8 && Math.abs(my) < 8) return; decided = true; dragging = Math.abs(mx) > Math.abs(my); }
     if (!dragging) return;
     e.preventDefault();
-    dx = Math.min(0, base + mx);
+    dx = Math.max(0, base + mx);
     set(dx, false);
   }, { passive: false });
   front.addEventListener('touchend', () => {
     if (!dragging) return;
-    const full = wrap.clientWidth * 0.6;
-    if (dx < -full) { set(-wrap.clientWidth, true); remove(); }
-    else if (dx < -W / 2) { open = true; set(-W, true); }
+    if (dx > wrap.clientWidth * 0.6) { set(wrap.clientWidth, true); remove(); }
+    else if (dx > W / 2) { open = true; wrap.classList.add('is-open'); set(W, true); }
     else close();
-    wrap.classList.toggle('is-open', open);
   });
   // A tap on an open row closes it instead of opening the item.
-  front.addEventListener('click', (e) => { if (open || dragging) { e.stopPropagation(); e.preventDefault(); if (open) { close(); wrap.classList.remove('is-open'); } dragging = false; } }, true);
-  wrap.addEventListener('swipeclose', () => { close(); wrap.classList.remove('is-open'); });
+  front.addEventListener('click', (e) => { if (open || dragging) { e.stopPropagation(); e.preventDefault(); if (open) close(); dragging = false; } }, true);
+  wrap.addEventListener('swipeclose', close);
   return wrap;
 }
 

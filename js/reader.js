@@ -1043,11 +1043,7 @@ export async function renderReader(root, docId, mode, navigate) {
         body: `"${doc.title}" will be removed from the Library. You can undo for 10 seconds. Reading stats are kept.`,
         buttons: [{ label: 'Keep it', value: false, primary: true }, { label: 'Delete', value: true, danger: true }],
       });
-      if (!ok) return;
-      await persist(); // save your place so Undo brings it back
-      deleted = true;
-      pacer.pause();
-      await deleteDocWithUndo(docId, { onDone: () => navigate('#/'), onUndo: () => navigate('#/') });
+      if (ok) await deleteHere();
     });
     const shown = modal({ title: doc.title, body: h('div', { class: 'panel' }, h('div', { class: 'panel-top' }, settingsLink, delLink), tabs.length > 1 ? h('div', { class: 'segs' }, tabBtns) : '', body), buttons: [{ label: 'Close', value: null }] });
     await shown;
@@ -1124,18 +1120,30 @@ export async function renderReader(root, docId, mode, navigate) {
     goCheck(o.from, o.to, o.tag);
   }
 
+  // Delete this item and go to the Library; the message there offers Undo for 10 seconds.
+  async function deleteHere() {
+    await persist(); // save your place so Undo brings it back
+    deleted = true;
+    pacer.pause();
+    await deleteDocWithUndo(docId, { onDone: () => navigate('#/'), onUndo: () => navigate('#/') });
+  }
+
   async function finished() {
     doc.finishedAt = Date.now();
     doc.position = words.length - 1;
     await persist();
     const s = await getSettings();
-    if (!s.quizAfterFinish) { toast('Finished!'); return; }
     const answer = await modal({
       title: 'Finished!',
-      body: 'Want a quick comprehension check? It takes about a minute.',
-      buttons: [{ label: 'Not now', value: false }, { label: 'Check me', value: true, primary: true }],
+      body: s.quizAfterFinish ? 'Want a quick comprehension check? It takes about a minute.' : `You finished "${doc.title}".`,
+      buttons: [
+        s.quizAfterFinish && { label: 'Check me', value: 'check', primary: true },
+        { label: '🗑 Delete from Library', value: 'delete', danger: true },
+        { label: s.quizAfterFinish ? 'Not now' : 'Keep it', value: false, primary: !s.quizAfterFinish },
+      ].filter(Boolean),
     });
-    if (answer) navigate(`#/quiz/${docId}?from=${session.startIndex}&to=${words.length - 1}&label=${encodeURIComponent('Finished')}`);
+    if (answer === 'check') navigate(`#/quiz/${docId}?from=${session.startIndex}&to=${words.length - 1}&label=${encodeURIComponent('Finished')}`);
+    else if (answer === 'delete') await deleteHere();
   }
 
   // Cleanup when leaving the screen.
