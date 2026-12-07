@@ -721,6 +721,7 @@ export async function renderReader(root, docId, mode, navigate) {
       get wpm() { return settings.wpm; },
       get chunk() { return mode === 'rsvp' ? settings.chunk : settings.guideChunk; },
       get smartPauses() { return settings.smartPauses; },
+      get pacing() { return settings.pacing; },
     };
     pacer = new Pacer({
       words, paraEnd, index, settings: modeSettings,

@@ -80,7 +80,13 @@ export class Pacer {
     if (!this.playing) return;
     const g = this.show();
     const base = 60000 / Math.max(50, this.settings.wpm);
-    let ms = base * delayFactor(g.words, g.endsParagraph, this.settings);
+    if (!this.avgLen) {
+      // Average letters per word in this text (from up to 5,000 words), for "By length" pacing.
+      let n = 0, t = 0;
+      for (let k = 0; k < this.words.length && n < 5000; k += Math.max(1, Math.floor(this.words.length / 5000))) { t += this.words[k].replace(/[^\p{L}\p{N}]/gu, '').length; n++; }
+      this.avgLen = n ? Math.max(2, t / n) : 4.7;
+    }
+    let ms = base * delayFactor(g.words, g.endsParagraph, this.settings, this.avgLen);
     if (this.extraDelay) ms *= this.extraDelay(g); // e.g. a name seen for the first time
     if (this.rampLeft > 0) { ms *= 1 + this.rampLeft * 0.12; this.rampLeft--; }
     this.timer = setTimeout(() => {

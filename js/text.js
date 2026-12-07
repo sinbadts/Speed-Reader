@@ -57,13 +57,18 @@ export function orpIndex(word) {
 
 // How long to show a group of words, as a multiple of one base word-time.
 // opts: { smartPauses: bool }
-export function delayFactor(group, endsParagraph, opts) {
-  let f = group.length; // one base unit per word
+export function delayFactor(group, endsParagraph, opts, avgLen = 4.7) {
+  // "Per word": one base unit per word. "By length": each word counts 0.4 + 0.6 × (its letters
+  // ÷ the text's average), so a flash of short words is quicker and long words get more time,
+  // while the average speed still matches your wpm.
+  const byLength = opts.pacing === 'length';
+  const letters = (w) => w.replace(/[^\p{L}\p{N}]/gu, '').length;
+  let f = byLength ? group.reduce((t, w) => t + 0.4 + 0.6 * Math.min(letters(w), 20) / avgLen, 0) : group.length;
   if (!opts.smartPauses) return f;
   const last = group[group.length - 1];
   for (const w of group) {
     const core = w.replace(/[^\p{L}\p{N}]/gu, '');
-    if (core.length > 8) f += Math.min(0.6, (core.length - 8) * 0.08); // long words
+    if (!byLength && core.length > 8) f += Math.min(0.6, (core.length - 8) * 0.08); // long words
     if (/\d/.test(w)) f += 0.3; // numbers
   }
   if (/[.!?…]["'’”)\]]*$/.test(last)) f += 1.0; // end of sentence
