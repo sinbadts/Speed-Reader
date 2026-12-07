@@ -219,7 +219,11 @@ export async function renderReader(root, docId, mode, navigate) {
     modeBtn,
     h('button', { class: 'chip', onclick: () => showPanel(), 'aria-label': hasChapters ? 'Contents, bookmarks and search' : 'Bookmarks and search' }, '☰'));
 
+  // Near the end, a Delete button appears above the controls (Undo for 10 seconds after).
+  const endDelete = h('button', { class: 'chip end-delete', hidden: true }, '🗑 Done? Delete from Library');
+  endDelete.addEventListener('click', () => deleteHere());
   const controls = h('footer', { class: 'reader-bottom' },
+    endDelete,
     progress,
     hasChapters
       ? h('div', { class: 'chapter-nav' },
@@ -634,6 +638,7 @@ export async function renderReader(root, docId, mode, navigate) {
 
   function updateProgress() {
     const i = pacer.index;
+    endDelete.hidden = words.length - 1 - i > 40;
     progress.value = i;
     const pct = Math.round((i / Math.max(1, words.length - 1)) * 100);
     const mins = (n) => formatDuration((n / settings.wpm) * 60000);
@@ -1133,17 +1138,13 @@ export async function renderReader(root, docId, mode, navigate) {
     doc.position = words.length - 1;
     await persist();
     const s = await getSettings();
+    if (!s.quizAfterFinish) { toast('Finished!'); return; }
     const answer = await modal({
       title: 'Finished!',
-      body: s.quizAfterFinish ? 'Want a quick comprehension check? It takes about a minute.' : `You finished "${doc.title}".`,
-      buttons: [
-        s.quizAfterFinish && { label: 'Check me', value: 'check', primary: true },
-        { label: '🗑 Delete from Library', value: 'delete', danger: true },
-        { label: s.quizAfterFinish ? 'Not now' : 'Keep it', value: false, primary: !s.quizAfterFinish },
-      ].filter(Boolean),
+      body: 'Want a quick comprehension check? It takes about a minute.',
+      buttons: [{ label: 'Not now', value: false }, { label: 'Check me', value: true, primary: true }],
     });
-    if (answer === 'check') navigate(`#/quiz/${docId}?from=${session.startIndex}&to=${words.length - 1}&label=${encodeURIComponent('Finished')}`);
-    else if (answer === 'delete') await deleteHere();
+    if (answer) navigate(`#/quiz/${docId}?from=${session.startIndex}&to=${words.length - 1}&label=${encodeURIComponent('Finished')}`);
   }
 
   // Cleanup when leaving the screen.
