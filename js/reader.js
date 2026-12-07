@@ -112,7 +112,31 @@ export async function renderReader(root, docId, mode, navigate) {
   });
   const boldRow = h('div', { class: 'size-row marks-row' }, fontSel, boldToggle);
   const marksRow = h('div', { class: 'size-row marks-row' }, markToggle('Red letter', 'rsvpRed'), markToggle('Guide marks', 'rsvpTicks'), centerToggle);
+  // Guide highlight: a box behind the words, or the words bright on a dimmed page.
+  const hlSel = h('select', { class: 'input font-select', 'aria-label': 'Guide highlight' },
+    h('option', { value: 'box' }, 'Highlight: box'), h('option', { value: 'bright' }, 'Highlight: bright'));
+  hlSel.value = settings.guideHighlight || 'box';
+  const dimRange = h('input', { type: 'range', class: 'size-range', min: 15, max: 80, step: 5, 'aria-label': 'Dim the rest of the page' });
+  dimRange.value = settings.guideDim || 35;
+  const dimValue = h('span', { class: 'size-value' });
+  const dimRow = h('div', { class: 'size-row width-row' }, h('span', { class: 'width-label small' }, 'Rest of page'), dimRange, dimValue);
+  hlSel.addEventListener('change', () => { settings.guideHighlight = hlSel.value; applyMarks(); syncHl(); saveSettings({ guideHighlight: hlSel.value }); });
+  let dimSaveTimer;
+  dimRange.addEventListener('input', () => {
+    settings.guideDim = Number(dimRange.value); applyMarks(); syncHl();
+    clearTimeout(dimSaveTimer);
+    dimSaveTimer = setTimeout(() => saveSettings({ guideDim: settings.guideDim }), 400);
+  });
+  const hlRow = h('div', { class: 'size-row marks-row' }, hlSel);
+  function syncHl() {
+    const guide = mode === 'guide';
+    hlRow.hidden = !guide;
+    dimRow.hidden = !guide || settings.guideHighlight !== 'bright';
+    dimValue.textContent = `${settings.guideDim || 35}%`;
+  }
   function applyMarks() {
+    stage.classList.toggle('hl-bright', settings.guideHighlight === 'bright');
+    stage.style.setProperty('--guide-dim', String((settings.guideDim || 35) / 100));
     stage.classList.toggle('no-red', settings.rsvpRed === false);
     stage.classList.toggle('no-ticks', settings.rsvpTicks === false);
     stage.classList.toggle('bold', !!settings.boldText);
@@ -127,6 +151,8 @@ export async function renderReader(root, docId, mode, navigate) {
     widthRow,
     pageRow,
     marksRow,
+    hlRow,
+    dimRow,
     boldRow,
     sizeNote);
 
@@ -734,6 +760,7 @@ export async function renderReader(root, docId, mode, navigate) {
     const auto = mode === 'rsvp' && (settings.chunk | 0) === 0;
     widthRow.hidden = !auto;
     marksRow.hidden = mode !== 'rsvp';
+    syncHl();
     widthRange.value = settings.autoWidth || 60;
     widthValue.textContent = `${settings.autoWidth || 60}%`;
     pageRow.hidden = mode !== 'rsvp' || !settings.pausePage;

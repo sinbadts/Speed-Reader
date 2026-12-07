@@ -58,6 +58,8 @@ export const DEFAULT_SETTINGS = {
   guideFontSize: 20,
   pageFontSize: 16, // RSVP paused-page text size
   guideChunk: 3,
+  guideHighlight: 'box', // Guide: 'box' behind the words, or 'bright' words on a dimmed page
+  guideDim: 35, // 'bright': brightness of the rest of the page, %
   guideWidth: 100, // guide-mode column width, % of screen
   theme: 'dark',
   skipWords: 10,

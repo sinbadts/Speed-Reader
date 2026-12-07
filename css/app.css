@@ -318,3 +318,9 @@ body:has(.resume-bar) { padding-bottom: calc(124px + env(safe-area-inset-bottom)
 .stage.bold .guide-text.peek { font-weight: 400; }
 .font-select { flex: 1; min-width: 0; }
 
+
+/* Guide highlight style "bright": while playing, the current words are bright and the rest is dimmed.
+   Paused, the page is at full brightness (the current word keeps a light marker). */
+.stage.hl-bright .guide-text span[data-i] { transition: opacity .12s; }
+.reader.mode-guide.playing .stage.hl-bright .guide-text span[data-i]:not(.hl) { opacity: var(--guide-dim, .35); }
+.stage.hl-bright .guide-text span[data-i].hl { background: none; box-shadow: none; opacity: 1; }
