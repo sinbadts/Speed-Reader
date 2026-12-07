@@ -12,7 +12,7 @@ import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js
 import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.13.3';
+export const APP_VERSION = '1.14.0';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -711,6 +711,13 @@ async function renderSettings(params = new URLSearchParams()) {
   page.append(h('section', { class: 'card' }, h('h2', {}, 'Look'),
     num('RSVP word size', 'fontSize', 24, 96, 2, ' px'),
     num('Guide text size', 'guideFontSize', 14, 48, 1, ' px'),
+    (() => {
+      const sel = h('select', { class: 'input' }, h('option', { value: 'box' }, 'Box behind the words'), h('option', { value: 'bright' }, 'Bright words, dimmed page'));
+      sel.value = s.guideHighlight || 'box';
+      sel.addEventListener('change', () => saveSettings({ guideHighlight: sel.value }));
+      return h('label', { class: 'setting' }, h('span', {}, 'Guide highlight'), sel);
+    })(),
+    num('Guide: brightness of the rest of the page (bright highlight)', 'guideDim', 15, 80, 5, '%'),
     num('RSVP paused page text size', 'pageFontSize', 12, 32, 1, ' px'),
     h('p', { class: 'muted small' }, 'You can also change text size while reading: tap Aa at the top of the reading screen.'),
     h('label', { class: 'setting' }, h('span', {}, 'Theme'), theme)));
