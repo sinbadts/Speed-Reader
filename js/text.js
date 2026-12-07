@@ -138,7 +138,7 @@ export function findNames(words, paraEnd) {
 }
 
 // Titles that belong with the name after them ("Mr. Darcy", "Sir William Lucas").
-const TITLE = /^(mr|mrs|ms|dr|st|messrs|col|capt|gen|lt|sgt|rev|prof)\.?$|^(miss|sir|lady|lord|madam|madame|mme|mlle|captain|colonel|general|major|doctor|uncle|aunt|cousin|king|queen|prince|princess|count|countess|duke|duchess|father|mother|sister|brother)$/i;
+const TITLE = /^(mr|mrs|ms|dr|st|messrs|col|capt|gen|lt|sgt|rev|prof)\.?$|^(miss|sir|lady|lord|madam|madame|mme|mlle|captain|colonel|general|major|doctor|uncle|aunt|cousin|king|queen|prince|princess|count|countess|duke|duchess|father|mother|sister|brother|president|vice|prime|minister|senator|governor|secretary|chancellor|justice|judge|mayor|chairman|chairwoman|ambassador|admiral|pope|saint|emperor|empress|sheikh|representative|rep\.|sen\.|gov\.|pres\.)$/i;
 const PARTICLE = /^(de|van|von|du|der|den|di|da|le|la|del|della|dei|des|dos|das|do|ter|ten|zu|af|av|bin|ibn|ben|abu|al|el|y)$/i;
 // Joined prefixes that start with a small letter: "al-Assad", "d'Artagnan".
 const PREFIXED = /^(al|el|ad|as|ash|at|az|bin|ibn|ben|abu|d|l|o)[-'’]\p{Lu}/u;
@@ -172,6 +172,13 @@ export function nameRunLength(words, paraEnd, names, i) {
   // Drop trailing titles/particles that weren't followed by a name.
   while (j > i && !capOK(j - 1)) j--;
   return nameWords ? j - i : 0;
+}
+
+// How many title words ("Prime Minister", "Mr.") open the name that starts at i.
+export function leadingTitles(words, i, run) {
+  let t = 0;
+  while (t < run - 1 && TITLE.test(words[i + t].replace(/^[^\p{L}]+/u, ''))) t++;
+  return t;
 }
 
 // Lower-case key of word w if it is written capitalized ("Darcy's" → "darcy").

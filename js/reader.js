@@ -1,6 +1,6 @@
 // Reading screen: RSVP mode and Guide mode share one engine (Pacer).
 import { db, uid } from './db.js';
-import { tokenize, sentenceStart, formatDuration, docKind, findNames, capKey, nameRunLength } from './text.js';
+import { tokenize, sentenceStart, formatDuration, docKind, findNames, capKey, nameRunLength, leadingTitles } from './text.js';
 import { chosenModel, modelInfo, estimateSummaryCost, summarize, money } from './ai.js';
 import { Pacer, splitForDisplay } from './rsvp.js';
 import { h, modal, toast, getSettings, saveSettings, getPaces, READ_FONTS, readFontStack } from './ui.js';
@@ -34,6 +34,15 @@ export async function renderReader(root, docId, mode, navigate) {
     if (!names) names = findNames(words, paraEnd);
     let r = runCache.get(i);
     if (r === undefined) { r = nameRunLength(words, paraEnd, names, i); runCache.set(i, r); }
+    // RSVP: a long name that won't fit at your text size shows its title first
+    // ("Prime Minister | Lawrence Wong") rather than shrinking the whole flash.
+    if (r > 1 && mode === 'rsvp' && wordBox.clientWidth > 0) {
+      measureCtx.font = fontAt(rsvpSize);
+      if (measureCtx.measureText(words.slice(i, i + r).join(' ')).width > wordBox.clientWidth - 8) {
+        const t = leadingTitles(words, i, r);
+        if (t) return t;
+      }
+    }
     return r;
   }
   function nameLinger(g) {
