@@ -12,7 +12,7 @@ import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js
 import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.25.1';
+export const APP_VERSION = '1.26.0';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -751,7 +751,10 @@ async function renderSettings(params = new URLSearchParams()) {
       return h('label', { class: 'setting' }, h('span', {}, 'Flash timing'), sel);
     })(),
     h('p', { class: 'muted small' }, 'By length: each flash stays up in proportion to its letters, so "in the" is quick and "extraordinary circumstances" gets more time. Per word: every word gets the same time. Your average speed is the same either way.'),
-    check('Smart pauses (longer on punctuation, long words, new paragraphs)', 'smartPauses'))));
+    check('Smart pauses (longer on punctuation, long words, new paragraphs)', 'smartPauses'),
+    check('Eye breaks: pause every so often to rest your eyes (the 20-20-20 rule)', 'eyeRest'),
+    num('Eye break every', 'eyeRestMin', 10, 30, 5, ' min'),
+    h('p', { class: 'muted small' }, 'Counts only time the reader is playing, across items. A pause of 3 minutes or more starts the count over. The break asks you to look about 20 feet away for 20 seconds, blink slowly and roll your eyes gently.'))));
 
   page.append(group('names', 'Names and numbers', card(
     check('Keep each full name together in one group ("Mr. Darcy", "Elizabeth Bennet")', 'nameGroups'),

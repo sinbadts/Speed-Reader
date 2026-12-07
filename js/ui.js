@@ -99,6 +99,8 @@ export const DEFAULT_SETTINGS = {
   quizAfterFinish: true,
   chapterCheck: false, // books: pause at each chapter end and offer a check
   pausePage: false, // RSVP: show the page around your place while paused
+  eyeRest: true, // 20-20-20: pause after this much reading and prompt an eye break
+  eyeRestMin: 20, // minutes of playing time between eye breaks
   pacing: 'length', // 'word': same time per word; 'length': by letters (same average speed)
   guidePageAt: 80, // Page-by-page Guide: % of the visible height where the page turns
   guideScroll: 'page', // Guide while playing: 'page' (text still, jumps a page) or 'center' (keeps the line a third down)
