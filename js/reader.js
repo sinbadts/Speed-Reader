@@ -1,6 +1,6 @@
 // Reading screen: RSVP mode and Guide mode share one engine (Pacer).
 import { db, uid } from './db.js';
-import { tokenize, sentenceStart, formatDuration, docKind, findNames, capKey, nameRunLength, leadingTitles, numberRunLength, digitCount, compactNumber } from './text.js';
+import { tokenize, sentenceStart, formatDuration, docKind, findNames, capKey, nameRunLength, leadingTitles, isNameJoiner, numberRunLength, digitCount, compactNumber } from './text.js';
 import { chosenModel, modelInfo, estimateSummaryCost, summarize, money } from './ai.js';
 import { Pacer, splitForDisplay } from './rsvp.js';
 import { h, modal, toast, deleteDocWithUndo, getSettings, saveSettings, getPaces, READ_FONTS, readFontStack } from './ui.js';
@@ -29,18 +29,39 @@ export async function renderReader(root, docId, mode, navigate) {
   setTimeout(() => { if (!names && (settings.nameLinger !== false || settings.nameGroups !== false)) names = findNames(words, paraEnd); }, 800);
   // RSVP and Guide: a person's full name ("Mr. Darcy") is shown as its own group.
   const runCache = new Map();
+  // Pieces of a long name split to fit the flash (start → { len, end }), for this text size and width.
+  const pieces = new Map();
+  const pieceKey = () => `${rsvpSize}|${settings.chunk}|${settings.autoWidth}|${wordBox.clientWidth}`;
+  const freshRunEnds = new Set();
   function nameRun(i) {
     if (settings.nameGroups === false) return 0;
+    if (mode === 'rsvp') { const pc = pieces.get(i); if (pc && pc.key === pieceKey()) return pc.len; }
     if (!names) names = findNames(words, paraEnd);
     let r = runCache.get(i);
     if (r === undefined) { r = nameRunLength(words, paraEnd, names, i); runCache.set(i, r); }
-    // RSVP: a long name that won't fit at your text size shows its title first
-    // ("Prime Minister | Lawrence Wong") rather than shrinking the whole flash.
+    // RSVP: a name wider than the flash is split into pieces that fit, at natural breaks:
+    // the title first ("Prime Minister | Lawrence Wong"), and never ending a piece on
+    // "of", "von", "de"… ("California Public | Employees’ Retirement System").
     if (r > 1 && mode === 'rsvp' && wordBox.clientWidth > 0) {
+      const avail = wordBox.clientWidth - 8;
+      const limit = avail; // a name may use the whole line, even with a narrower Auto width
       measureCtx.font = fontAt(rsvpSize);
-      if (measureCtx.measureText(words.slice(i, i + r).join(' ')).width > wordBox.clientWidth - 8) {
+      const wd = (a, b) => measureCtx.measureText(words.slice(a, b).join(' ')).width;
+      if (wd(i, i + r) > limit) {
+        const end = i + r;
         const t = leadingTitles(words, i, r);
-        if (t) return t;
+        let a = i;
+        while (a < end) {
+          let k = 1;
+          if (a === i && t && wd(i, i + t) <= limit) k = t;
+          else for (let m = 1; a + m <= end; m++) {
+            if (m > 1 && wd(a, a + m) > limit) break;
+            if (a + m === end || !isNameJoiner(words[a + m - 1])) k = m;
+          }
+          pieces.set(a, { len: k, end, key: pieceKey() });
+          a += k;
+        }
+        return pieces.get(i).len;
       }
     }
     return r;
@@ -68,7 +89,10 @@ export async function renderReader(root, docId, mode, navigate) {
       const key = capKey(words[k]);
       if (key && names.has(key) && !namesSeen.has(key)) { namesSeen.add(key); fresh = true; }
     }
-    if (!fresh) return 1;
+    // Every piece of a split name gets the pause when the name is new.
+    const pc = pieces.get(g.start);
+    if (fresh && pc) freshRunEnds.add(pc.end);
+    if (!fresh && !(pc && freshRunEnds.has(pc.end))) return 1;
     doc.namesSeen = [...namesSeen];
     return 1 + (settings.nameLingerPct ?? 75) / 100;
   }
