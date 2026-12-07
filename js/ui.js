@@ -56,7 +56,10 @@ export const DEFAULT_SETTINGS = {
   smartPauses: true,
   nameGroups: true, // RSVP: show a full name ("Mr. Darcy") as its own group
   nameLingerPct: 75, // extra time for a new name, % (75 = 1.75x)
-  nameLinger: true, // RSVP: show a name longer the first time it appears in a book
+  nameLinger: true,
+  numberLinger: true, // pause on every number (longer for longer numbers); keep it with its unit
+  numberLingerPct: 50,
+  compactNumbers: true, // RSVP: 1,250,000 → 1.25M // RSVP: show a name longer the first time it appears in a book
   fontSize: 44, // RSVP word size in px
   guideFontSize: 20,
   pageFontSize: 16, // RSVP paused-page text size
@@ -135,3 +138,16 @@ export const READ_FONTS = [
   ['verdana', 'Verdana (wide)', 'Verdana, Tahoma, sans-serif'],
 ];
 export function readFontStack(key) { return (READ_FONTS.find(([k]) => k === key) || READ_FONTS[0])[2]; }
+
+// Delete a library item, with an Undo button for 10 seconds. Undo puts back the whole saved
+// item: place, bookmarks, names seen. Reading stats are never deleted.
+export async function deleteDocWithUndo(id, { onDone, onUndo } = {}) {
+  const full = await db.get('docs', id);
+  if (!full) return;
+  await db.del('docs', id);
+  if (onDone) onDone();
+  toast(`Deleted "${full.title.length > 40 ? full.title.slice(0, 38) + '…' : full.title}".`, {
+    action: 'Undo', ms: 10000,
+    onAction: async () => { await db.put('docs', full); toast('Restored.', { ms: 1500 }); if (onUndo) onUndo(); },
+  });
+}

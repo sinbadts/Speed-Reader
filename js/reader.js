@@ -1,9 +1,9 @@
 // Reading screen: RSVP mode and Guide mode share one engine (Pacer).
 import { db, uid } from './db.js';
-import { tokenize, sentenceStart, formatDuration, docKind, findNames, capKey, nameRunLength, leadingTitles } from './text.js';
+import { tokenize, sentenceStart, formatDuration, docKind, findNames, capKey, nameRunLength, leadingTitles, numberRunLength, digitCount, compactNumber } from './text.js';
 import { chosenModel, modelInfo, estimateSummaryCost, summarize, money } from './ai.js';
 import { Pacer, splitForDisplay } from './rsvp.js';
-import { h, modal, toast, getSettings, saveSettings, getPaces, READ_FONTS, readFontStack } from './ui.js';
+import { h, modal, toast, deleteDocWithUndo, getSettings, saveSettings, getPaces, READ_FONTS, readFontStack } from './ui.js';
 
 export async function renderReader(root, docId, mode, navigate) {
   const doc = await db.get('docs', docId);
@@ -45,6 +45,21 @@ export async function renderReader(root, docId, mode, navigate) {
     }
     return r;
   }
+  // Numbers: a number stays with its unit or date ("$4.5 billion", "March 12, 2026"), and every
+  // number gets a pause that grows with its length.
+  function numberRun(i) {
+    if (settings.numberLinger === false) return 0;
+    return numberRunLength(words, paraEnd, i);
+  }
+  const groupRun = (i) => nameRun(i) || numberRun(i);
+  function numberLinger(g) {
+    if (settings.numberLinger === false) return 1;
+    const d = digitCount(words.slice(g.start, g.next));
+    if (!d) return 1;
+    // 1–2 digits get about half the extra time; 8 or more digits get twice the extra time.
+    return 1 + ((settings.numberLingerPct ?? 50) / 100) * Math.min(2, 0.4 + d / 5);
+  }
+  const lingerFor = (g) => Math.max(nameLinger(g), numberLinger(g));
   function nameLinger(g) {
     if (settings.nameLinger === false) return 1;
     if (!names) names = findNames(words, paraEnd);
@@ -67,8 +82,9 @@ export async function renderReader(root, docId, mode, navigate) {
   let carriedMs = 0;
   let pacer = null;
 
+  let deleted = false;
   async function persist() {
-    if (!pacer) return;
+    if (!pacer || deleted) return;
     doc.position = pacer.index;
     doc.lastReadAt = Date.now();
     await db.put('docs', doc);
@@ -203,7 +219,11 @@ export async function renderReader(root, docId, mode, navigate) {
     modeBtn,
     h('button', { class: 'chip', onclick: () => showPanel(), 'aria-label': hasChapters ? 'Contents, bookmarks and search' : 'Bookmarks and search' }, '☰'));
 
+  // Near the end, a Delete button appears above the controls (Undo for 10 seconds after).
+  const endDelete = h('button', { class: 'chip end-delete', hidden: true }, '🗑 Done? Delete from Library');
+  endDelete.addEventListener('click', () => deleteHere());
   const controls = h('footer', { class: 'reader-bottom' },
+    endDelete,
     progress,
     hasChapters
       ? h('div', { class: 'chapter-nav' },
@@ -383,7 +403,7 @@ export async function renderReader(root, docId, mode, navigate) {
   }
 
   function showRsvp(g) {
-    const parts = splitForDisplay(g.words);
+    const parts = splitForDisplay(settings.compactNumbers === false ? g.words : g.words.map(compactNumber));
     left.textContent = parts.left;
     focal.textContent = parts.focal;
     right.textContent = parts.right;
@@ -618,6 +638,7 @@ export async function renderReader(root, docId, mode, navigate) {
 
   function updateProgress() {
     const i = pacer.index;
+    endDelete.hidden = words.length - 1 - i > 40;
     progress.value = i;
     const pct = Math.round((i / Math.max(1, words.length - 1)) * 100);
     const mins = (n) => formatDuration((n / settings.wpm) * 60000);
@@ -679,8 +700,8 @@ export async function renderReader(root, docId, mode, navigate) {
       },
       onEnd: finished,
     });
-    pacer.extraDelay = nameLinger;
-    pacer.nameRun = nameRun;
+    pacer.extraDelay = lingerFor;
+    pacer.nameRun = groupRun;
     pacer.limitGroup = (i, n, auto) => (mode === 'guide' ? sameLineCount(i, n) : auto ? widthCount(i, n) : n);
     if (mode === 'rsvp') fitRsvpSize();
     pacer.show();
@@ -1019,7 +1040,17 @@ export async function renderReader(root, docId, mode, navigate) {
     draw();
     const settingsLink = h('a', { class: 'btn panel-settings', href: `#/settings?back=${mode === 'guide' ? 'guide' : 'read'}/${docId}` }, '⚙ Settings');
     settingsLink.addEventListener('click', () => document.querySelector('.modal-backdrop')?.remove());
-    const shown = modal({ title: doc.title, body: h('div', { class: 'panel' }, settingsLink, tabs.length > 1 ? h('div', { class: 'segs' }, tabBtns) : '', body), buttons: [{ label: 'Close', value: null }] });
+    const delLink = h('button', { class: 'btn panel-delete' }, '🗑 Delete');
+    delLink.addEventListener('click', async () => {
+      document.querySelector('.modal-backdrop')?.remove();
+      const ok = await modal({
+        title: 'Delete this item?',
+        body: `"${doc.title}" will be removed from the Library. You can undo for 10 seconds. Reading stats are kept.`,
+        buttons: [{ label: 'Keep it', value: false, primary: true }, { label: 'Delete', value: true, danger: true }],
+      });
+      if (ok) await deleteHere();
+    });
+    const shown = modal({ title: doc.title, body: h('div', { class: 'panel' }, h('div', { class: 'panel-top' }, settingsLink, delLink), tabs.length > 1 ? h('div', { class: 'segs' }, tabBtns) : '', body), buttons: [{ label: 'Close', value: null }] });
     await shown;
     if (was) pacer.play();
   }
@@ -1092,6 +1123,14 @@ export async function renderReader(root, docId, mode, navigate) {
     if (choice === null || choice === undefined) return;
     const o = opts[choice];
     goCheck(o.from, o.to, o.tag);
+  }
+
+  // Delete this item and go to the Library; the message there offers Undo for 10 seconds.
+  async function deleteHere() {
+    await persist(); // save your place so Undo brings it back
+    deleted = true;
+    pacer.pause();
+    await deleteDocWithUndo(docId, { onDone: () => navigate('#/'), onUndo: () => navigate('#/') });
   }
 
   async function finished() {
