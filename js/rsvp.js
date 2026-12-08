@@ -112,6 +112,15 @@ export class Pacer {
     if (was) this.play();
   }
 
+  // Jump while playing without pausing (keeps the play run and its timing going).
+  jumpTo(i) {
+    if (!this.playing) { this.seek(i); return; }
+    clearTimeout(this.timer);
+    this.index = Math.max(0, Math.min(this.words.length - 1, i | 0));
+    this.atEnd = false;
+    this._step();
+  }
+
   // Time spent actively playing, including the current run.
   totalActiveMs() {
     return this.activeMs + (this.playing ? performance.now() - this._playStart : 0);

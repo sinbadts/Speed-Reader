@@ -12,7 +12,7 @@ import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js
 import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
 
-export const APP_VERSION = '1.26.0';
+export const APP_VERSION = '1.27.0';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -744,6 +744,7 @@ async function renderSettings(params = new URLSearchParams()) {
     h('p', { class: 'muted small' }, 'Auto fills each flash with as many words as fit this width at your text size, so short words like "a" and "to" ride along instead of flashing alone. Names and numbers still stay whole.'),
     num('Words highlighted (Guide)', 'guideChunk', 1, 8, 1),
     num('Skip buttons jump by', 'skipWords', 5, 50, 5, ' words'),
+    check('RSVP tap zones while playing: upper left goes back about 10 seconds, upper right ahead about 5, anywhere else pauses', 'tapZones'),
     (() => {
       const sel = h('select', { class: 'input' }, h('option', { value: 'length' }, 'By length'), h('option', { value: 'word' }, 'Per word'));
       sel.value = s.pacing || 'length';

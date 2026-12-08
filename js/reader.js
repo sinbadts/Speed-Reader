@@ -297,8 +297,41 @@ export async function renderReader(root, docId, mode, navigate) {
   // While playing, the header and controls are hidden; a tap anywhere (not just on the text)
   // pauses and brings them back.
   wrap.addEventListener('pointerup', (e) => {
-    if (pacer && pacer.playing && !stage.contains(e.target)) { e.preventDefault(); userToggle(); }
+    if (pacer && pacer.playing && !stage.contains(e.target)) { e.preventDefault(); if (!tapZoneJump(e)) userToggle(); }
   });
+  // RSVP tap zones while playing: the screen is an invisible 3×3 grid. Left column, top two
+  // rows: back about 10 seconds of reading. Right column, top two rows: ahead about 5 seconds.
+  // Anywhere else pauses. Jumps keep playing and snap to a sentence start when one is close.
+  const tapFlash = h('div', { class: 'tap-flash', 'aria-hidden': 'true' });
+  wrap.append(tapFlash);
+  let flashTimer = 0;
+  function tapZoneJump(e) {
+    if (mode !== 'rsvp' || !settings.tapZones || !pacer || !pacer.playing) return false;
+    const W = window.innerWidth, H = window.innerHeight;
+    if (e.clientY >= (H * 2) / 3) return false;
+    const col = e.clientX < W / 3 ? -1 : e.clientX > (W * 2) / 3 ? 1 : 0;
+    if (!col) return false;
+    const perSec = Math.max(50, settings.wpm) / 60;
+    const n = Math.max(3, Math.round(perSec * (col < 0 ? 10 : 5)));
+    const at = pacer.index;
+    let to = at + col * n;
+    if (col < 0) {
+      to = Math.max(0, to);
+      const s0 = sentenceStart(words, to + 1); // start of the sentence holding `to`
+      if (at - s0 <= n * 1.5) to = s0;
+    } else {
+      to = Math.min(words.length - 1, to);
+      for (let k = to; k < Math.min(words.length - 1, to + Math.round(n / 2)); k++) {
+        if (/[.!?…]["'’”)\]]*$/.test(words[k]) || paraEnd[k]) { to = k + 1; break; }
+      }
+    }
+    pacer.jumpTo(to);
+    tapFlash.textContent = col < 0 ? '−10s' : '+5s';
+    tapFlash.className = `tap-flash show ${col < 0 ? 'left' : 'right'}`;
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => { tapFlash.className = 'tap-flash'; }, 550);
+    return true;
+  }
   root.append(wrap);
   document.body.classList.add('reading');
 
@@ -866,6 +899,7 @@ export async function renderReader(root, docId, mode, navigate) {
       if (k >= 0) { pacer.seek(a + k); updateContext(); }
       return;
     }
+    if (tapZoneJump(e)) return;
     userToggle();
   });
 
