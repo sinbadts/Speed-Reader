@@ -99,6 +99,7 @@ export const DEFAULT_SETTINGS = {
   quizAfterFinish: true,
   chapterCheck: false, // books: pause at each chapter end and offer a check
   pausePage: false, // RSVP: show the page around your place while paused
+  tapZones: true, // RSVP while playing: tap upper left = back ~10 s, upper right = ahead ~5 s, elsewhere = pause
   eyeRest: true, // 20-20-20: pause after this much reading and prompt an eye break
   eyeRestMin: 20, // minutes of playing time between eye breaks
   pacing: 'length', // 'word': same time per word; 'length': by letters (same average speed)

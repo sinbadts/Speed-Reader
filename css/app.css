@@ -376,3 +376,10 @@ body:has(.resume-bar) { padding-bottom: calc(124px + env(safe-area-inset-bottom)
 .eye-steps li { margin: 6px 0; }
 .eye-count { font-size: 64px; font-weight: 300; font-variant-numeric: tabular-nums; min-height: 1.2em; }
 .eye-rest .btn { min-width: 180px; }
+
+/* ---------- RSVP tap zones feedback ---------- */
+.tap-flash { position: fixed; top: 22%; z-index: 20; pointer-events: none; opacity: 0; transition: opacity .35s;
+  font-size: 22px; font-weight: 600; padding: 6px 14px; border-radius: 999px; background: var(--surface2); color: var(--text); }
+.tap-flash.left { left: 16px; }
+.tap-flash.right { right: 16px; }
+.tap-flash.show { opacity: .9; transition: none; }
