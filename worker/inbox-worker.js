@@ -8,12 +8,18 @@
 // creates a secret token, and the first token the app connects with is the only
 // one this inbox will accept from then on.
 //
+// Two keys (version 5 on): the app's own token opens everything. The Shortcut gets a
+// second, send-only key that can only drop an article into the inbox. The Shortcut runs
+// inside whatever web page you share, so that page could in theory read its key; with
+// the send-only key, it can't read your inbox, download books or spend Claude credit.
+//
 // Endpoints
 //   POST   /send  (form: t, d)       what the Shortcut sends; shows a ✓ page
 //   GET    /send#t=TOKEN&d=ARTICLE   fallback page for sites that block form posts
 //   POST   /api/connect              claim / check the token
+//   POST   /api/send-key             set the Shortcut's send-only key (body = key; needs the app token)
 //   GET    /api/items                list waiting articles
-//   POST   /api/items                add an article (body = text)
+//   POST   /api/items                add an article (body = text; send-only key)
 //   DELETE /api/items/ID             remove an article after the app saved it
 //   GET    /api/version              which features this inbox has
 //   GET    /books/search?q=&topic=&page=  search Project Gutenberg (via gutendex.com)
@@ -25,8 +31,19 @@
 // (Settings → Variables and Secrets → Add → Type: Secret, name ANTHROPIC_API_KEY).
 // The key stays here on Cloudflare. It is never in this file, in the app or on GitHub,
 // and only a request carrying your phone's private token can use it.
+//
+// Cost limits on Smart questions (version 5 on):
+//   - only the models in AI_MODELS below. To allow another, add a plain variable
+//     AI_MODELS on this worker, e.g. "claude-opus-5-5" (comma-separated for several).
+//   - at most AI_DAILY_LIMIT requests a day (UTC). One check is 2 requests. To change it,
+//     add a plain variable AI_DAILY_LIMIT, e.g. 100.
+//   - answers capped at 8,000 tokens, and each request at about 600,000 characters.
 
-const VERSION = 4; // 2 = free-book search and download; 3 = catalog download; 4 = Smart questions
+const VERSION = 5; // 2 = free-book search and download; 3 = catalog download; 4 = Smart questions; 5 = send-only key + AI limits
+const AI_MODELS = ['claude-haiku-5-5', 'claude-sonnet-5-5'];
+const AI_DAILY_LIMIT = 60;
+const AI_MAX_TOKENS = 8000;
+const AI_MAX_BODY = 600_000;
 const MAX_ITEMS = 30;
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // unread articles are dropped after a week
 
@@ -66,6 +83,21 @@ async function checkToken(token, env, { allowClaim = false } = {}) {
   }
   return sameSecret(token, stored) ? { ok: true } : { ok: false, reason: 'wrong token' };
 }
+
+// The Shortcut's send-only key. Until the app sets one, the app token is accepted (older setups).
+async function checkSendKey(token, env) {
+  if (!/^[A-Za-z0-9_-]{24,128}$/.test(token)) return { ok: false, reason: 'missing or malformed token' };
+  const sendKey = await env.INBOX.get('sendKey');
+  if (sendKey) return sameSecret(token, sendKey) ? { ok: true } : { ok: false, reason: 'wrong token' };
+  return checkToken(token, env);
+}
+
+function allowedModels(env) {
+  const extra = String(env.AI_MODELS || '').split(',').map((m) => m.trim()).filter(Boolean);
+  return new Set([...AI_MODELS, ...extra]);
+}
+
+function utcDay() { return new Date().toISOString().slice(0, 10); }
 
 async function loadItems(env) {
   const raw = await env.INBOX.get('items');
@@ -149,7 +181,7 @@ export default {
     if (request.method === 'POST' && path === '/send') {
       let form;
       try { form = await request.formData(); } catch (_) { return resultPage(false, 'The article did not come through. Try again.'); }
-      const auth = await checkToken(String(form.get('t') || ''), env);
+      const auth = await checkSendKey(String(form.get('t') || ''), env);
       if (!auth.ok) return resultPage(false, 'This shortcut has an old key. In Speed Reader, open Settings → Safari inbox and copy the Shortcut script again.');
       const text = String(form.get('d') || '');
       if (!text.trim()) return resultPage(false, 'No article text was found on that page.');
@@ -158,18 +190,32 @@ export default {
       return resultPage(true, 'Open Speed Reader from your home screen and the article opens by itself. You can close this tab.');
     }
 
-    if (path === '/api/version' && request.method === 'GET') return json({ version: VERSION, ai: !!env.ANTHROPIC_API_KEY });
+    if (path === '/api/version' && request.method === 'GET') {
+      return json({ version: VERSION, ai: !!env.ANTHROPIC_API_KEY, aiModels: [...allowedModels(env)], aiDailyLimit: Number(env.AI_DAILY_LIMIT) || AI_DAILY_LIMIT });
+    }
 
     // ----- Smart questions: a narrow relay to the Claude API, for this phone only.
     if (path === '/ai/messages' && request.method === 'POST') {
       const auth = await checkToken(bearer(request), env);
       if (!auth.ok) return json({ error: auth.reason }, 401);
       if (!env.ANTHROPIC_API_KEY) return json({ error: 'No Claude API key on the inbox yet', code: 'NO_KEY' }, 503);
+      const raw = await request.text();
+      if (raw.length > AI_MAX_BODY) return json({ error: 'That passage is too long for Smart questions. Choose a shorter stretch.', code: 'TOO_LONG' }, 413);
       let body;
-      try { body = await request.json(); } catch (_) { return json({ error: 'bad request' }, 400); }
-      if (typeof body.model !== 'string' || !/^[a-z0-9][a-z0-9.\-]{2,79}$/i.test(body.model)) return json({ error: 'bad model name' }, 400);
+      try { body = JSON.parse(raw); } catch (_) { return json({ error: 'bad request' }, 400); }
+      if (!body || typeof body.model !== 'string' || !/^[a-z0-9][a-z0-9.\-]{2,79}$/i.test(body.model)) return json({ error: 'bad model name' }, 400);
+      if (!allowedModels(env).has(body.model)) {
+        return json({ error: `The inbox only allows these models: ${[...allowedModels(env)].join(', ')}`, code: 'MODEL_NOT_ALLOWED' }, 403);
+      }
+      // A daily cap, so a leaked token can't run up a large bill. (Counts are approximate:
+      // Cloudflare's storage can lag a little between places, which is fine for a cap.)
+      const limit = Number(env.AI_DAILY_LIMIT) || AI_DAILY_LIMIT;
+      const countKey = 'ai-count:' + utcDay();
+      const used = parseInt((await env.INBOX.get(countKey)) || '0', 10) || 0;
+      if (used >= limit) return json({ error: `Daily limit reached (${limit} requests). It resets at midnight UTC.`, code: 'DAILY_LIMIT' }, 429);
+      await env.INBOX.put(countKey, String(used + 1), { expirationTtl: 3 * 24 * 60 * 60 });
       // Only the fields the app uses are passed on, and answers are capped in length.
-      const out = { model: body.model, max_tokens: Math.max(16, Math.min(Number(body.max_tokens) || 4000, 16000)) };
+      const out = { model: body.model, max_tokens: Math.max(16, Math.min(Number(body.max_tokens) || 4000, AI_MAX_TOKENS)) };
       for (const k of ['system', 'messages', 'output_config', 'fallbacks']) if (body[k] !== undefined) out[k] = body[k];
       const headers = {
         'x-api-key': env.ANTHROPIC_API_KEY,
@@ -257,19 +303,35 @@ export default {
       return auth.ok ? json({ ok: true, claimed: !!auth.claimed }) : json({ error: auth.reason }, 401);
     }
 
+    // The app sets (or replaces) the Shortcut's send-only key. From then on the app's own
+    // token no longer works for sending, so an old Shortcut has to be updated.
+    if (path === '/api/send-key' && request.method === 'POST') {
+      const auth = await checkToken(bearer(request), env);
+      if (!auth.ok) return json({ error: auth.reason }, 401);
+      const key = (await request.text()).trim();
+      if (!/^[A-Za-z0-9_-]{24,128}$/.test(key)) return json({ error: 'malformed key' }, 400);
+      if (sameSecret(key, env.INBOX_TOKEN || (await env.INBOX.get('token')) || '')) return json({ error: 'the send key must differ from the app token' }, 400);
+      await env.INBOX.put('sendKey', key);
+      return json({ ok: true });
+    }
+
+    // The Shortcut's fallback page adds an article with the send-only key.
+    if (path === '/api/items' && request.method === 'POST') {
+      const auth = await checkSendKey(bearer(request), env);
+      if (!auth.ok) return json({ error: auth.reason }, 401);
+      const text = await request.text();
+      if (!text.trim()) return json({ error: 'empty article' }, 400);
+      if (text.length > 5_000_000) return json({ error: 'article too large' }, 413);
+      const item = await addItem(env, text);
+      return json({ ok: true, id: item.id });
+    }
+
     if (path === '/api/items' || path.startsWith('/api/items/')) {
       const auth = await checkToken(bearer(request), env);
       if (!auth.ok) return json({ error: auth.reason }, 401);
 
       if (request.method === 'GET' && path === '/api/items') {
         return json({ items: await loadItems(env) });
-      }
-      if (request.method === 'POST' && path === '/api/items') {
-        const text = await request.text();
-        if (!text.trim()) return json({ error: 'empty article' }, 400);
-        if (text.length > 5_000_000) return json({ error: 'article too large' }, 413);
-        const item = await addItem(env, text);
-        return json({ ok: true, id: item.id });
       }
       if (request.method === 'DELETE' && path.startsWith('/api/items/')) {
         const id = decodeURIComponent(path.slice('/api/items/'.length));

@@ -49,11 +49,11 @@ In the app, open **Settings → Safari inbox**. It walks you through each step:
 6. Paste the worker's `.workers.dev` address into the app and tap **Connect**.
 7. Tap **Copy Shortcut script** and paste it into the "Send to Speed Reader" shortcut. It is the only action, so remove any others.
 
-**Privacy:** the inbox code (`worker/inbox-worker.js`) has no passwords in it. The app makes a random private key. The first key that connects is the only one the inbox accepts after that. Articles wait at most a week, and the app deletes each one from the inbox once it has saved it.
+**Privacy:** the inbox code (`worker/inbox-worker.js`) has no passwords in it. The app makes a random private key. The first key that connects is the only one the inbox accepts after that. The Shortcut gets a separate send-only key (inbox code version 5 and later): it can drop articles into the inbox and nothing else, because the Shortcut runs inside whatever page you share. Smart questions are limited to the two listed Claude models and 60 requests a day (change these with the worker variables `AI_MODELS` and `AI_DAILY_LIMIT`). Articles wait at most a week, and the app deletes each one from the inbox once it has saved it.
 
 **Alternative:** Help → "read shared articles in a Safari tab" needs no Cloudflare account. The catch is that Safari keeps a separate library and separate settings.
 
-**Updating the inbox code later.** When a new version needs it (for example the Books tab in v1.2.0), open **Settings → Safari inbox → Update the inbox code**, tap **Copy inbox code**, and paste it over the old code in Cloudflare's **Edit code**, then **Deploy**. Your phone stays connected and the Shortcut stays the same.
+**Updating the inbox code later.** When a new version needs it (for example the Books tab in v1.2.0), open **Settings → Safari inbox → Update the inbox code**, tap **Copy inbox code**, and paste it over the old code in Cloudflare's **Edit code**, then **Deploy**. Your phone stays connected. If Settings → Safari inbox then says the Shortcut still carries the all-purpose key, tap **Copy Shortcut script** and paste it into the Shortcut once more.
 
 ### 4. Back up now and then
 

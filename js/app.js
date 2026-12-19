@@ -10,9 +10,9 @@ import { exportBackup, importBackup } from './backup.js';
 import { h, toast, modal, deleteDocWithUndo, getSettings, saveSettings, applyTheme, getPaces, READ_FONTS } from './ui.js';
 import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js';
 import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
-import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook } from './inbox.js';
+import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook, shortcutKeyInfo, registerSendKey } from './inbox.js';
 
-export const APP_VERSION = '1.27.0';
+export const APP_VERSION = '1.28.0';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -1021,7 +1021,33 @@ async function inboxCard() {
         h('li', {}, 'Copy the worker\'s short address, https://speed-reader-inbox.<your-name>.workers.dev (not the longer preview links), paste it in the box below, and tap Connect.')),
       copyCode, urlIn, connectBtn);
   } else {
-    const script = inboxScript(cfg.url, cfg.token);
+    // The script is prepared ahead of time, so the Copy tap copies right away (iOS only
+    // allows copying during the tap itself).
+    let script = null, info = null;
+    const keyNote = h('p', { class: 'muted small' }, 'Checking the inbox…');
+    const copyBtn = h('button', { class: 'btn primary', disabled: true }, 'Copy Shortcut script');
+    shortcutKeyInfo().then((i) => {
+      info = i;
+      script = inboxScript(cfg.url, i.key);
+      copyBtn.disabled = false;
+      keyNote.textContent = i.sendOnly
+        ? 'The Shortcut carries a send-only key: it can drop articles into your inbox and nothing else, so a web page you share can\'t use it to read your inbox or spend Claude credit.'
+        : (i.offline
+          ? 'Offline: the script below uses the older all-purpose key. Copy it again when you are online to get the safer send-only key.'
+          : 'Your inbox is running older code, so the Shortcut still carries the all-purpose key. Update the inbox code (below), then copy the Shortcut script again to switch it to a safer send-only key.');
+    });
+    copyBtn.addEventListener('click', async () => {
+      if (!script) return;
+      if (!(await copyText(script, 'Shortcut script copied.'))) return;
+      if (!info.sendOnly) return;
+      try {
+        await registerSendKey();
+        toast('Shortcut script copied. Paste it into the Shortcut now: the old one stops working.', { ms: 6000 });
+      } catch (e) {
+        modal({ title: 'Not finished', body: 'The script was copied, but the inbox could not be told about its new key (' + e.message + '). Check your connection and tap Copy Shortcut script again before you use the Shortcut.' });
+      }
+    });
+    card.append(keyNote);
     card.append(
       h('p', { class: 'small' }, h('strong', {}, 'Last step: update the Shortcut.')),
       h('ol', { class: 'small steps' },
@@ -1029,11 +1055,11 @@ async function inboxCard() {
         h('li', {}, 'In Shortcuts, touch and hold "Send to Speed Reader" → Edit. Tap in the JavaScript box, select all, and paste. Remove any other actions below it.'),
         h('li', {}, 'To use it: in Safari, Share → Send to Speed Reader. A ✓ page appears for a moment. Then open Speed Reader from the home screen and the article opens by itself.')),
       h('div', { class: 'row wrap' },
-        h('button', { class: 'btn primary', onclick: () => copyText(script, 'Shortcut script copied.') }, 'Copy Shortcut script'),
+        copyBtn,
         h('button', { class: 'btn', onclick: async () => { toast('Checking…'); if (!(await checkInbox())) toast('The inbox is empty.'); } }, 'Check inbox now')),
       h('details', { class: 'small' }, h('summary', {}, 'Update the inbox code'), updateInboxSteps()),
       h('details', { class: 'small' }, h('summary', {}, 'Change or disconnect'),
-        h('p', { class: 'muted' }, 'The script contains this phone\'s private key, so don\'t share it. Articles wait in the inbox for up to a week, and the app deletes each one from the inbox as soon as it saves it.'),
+        h('p', { class: 'muted' }, 'The script contains a key to your inbox, so don\'t share it. Articles wait in the inbox for up to a week, and the app deletes each one from the inbox as soon as it saves it.'),
         urlIn, connectBtn, copyCode,
         h('button', { class: 'btn danger', onclick: async () => { await disconnectInbox(); toast('Inbox disconnected.'); route(); } }, 'Disconnect')));
   }
@@ -1056,7 +1082,7 @@ async function aiCard() {
   sel.value = s.aiModel || DEFAULT_MODEL;
   const custom = h('input', { class: 'input', placeholder: 'Model ID, e.g. claude-haiku-5-5', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', value: s.aiModelCustom || '' });
   const customRow = h('div', { class: 'small' }, custom,
-    h('p', { class: 'muted' }, 'For a newer model, copy its exact ID from Anthropic\'s models page (platform.claude.com/docs → Models overview). The cost estimate only knows the two models above.'));
+    h('p', { class: 'muted' }, 'For a newer model, copy its exact ID from Anthropic\'s models page (platform.claude.com/docs → Models overview). The cost estimate only knows the two models above. Your inbox also has to allow it: in Cloudflare, add a plain variable AI_MODELS on the worker with the model ID.'));
   const costNote = h('p', { class: 'muted small' });
   const refresh = () => {
     customRow.hidden = sel.value !== 'custom';
@@ -1101,7 +1127,7 @@ async function aiCard() {
         h('li', {}, 'Update the inbox code (below) so it has the Smart questions route.'),
         h('li', {}, 'Come back here and tap "Test the setup".')),
       updateInboxSteps(),
-      h('p', { class: 'muted' }, 'The key lives only in Cloudflare as a hidden secret: not in this app, not on GitHub, and not in the Shortcut. Only requests carrying this phone\'s private inbox token can use it. If you ever worry about it, delete the key in the Claude Console; nothing else is affected.')));
+      h('p', { class: 'muted' }, 'The key lives only in Cloudflare as a hidden secret: not in this app, not on GitHub, and not in the Shortcut. Only requests carrying this phone\'s private inbox token can use it, at most 60 a day (one check is 2), with only the models above. If you ever worry about it, delete the key in the Claude Console; nothing else is affected.')));
   return card;
 }
 
@@ -1110,7 +1136,8 @@ function updateInboxSteps() {
     h('ol', { class: 'small steps' },
       h('li', {}, 'Tap "Copy inbox code" below. A computer is easiest: open this app\'s address there, go to Settings, and copy from there.'),
       h('li', {}, 'At dash.cloudflare.com open Build → Compute → Workers → speed-reader-inbox → Edit code (the </> icon).'),
-      h('li', {}, 'Select all of the old code, delete it, paste the new code, and tap Deploy. Nothing else changes: your phone stays connected and the Shortcut stays the same.')),
+      h('li', {}, 'Select all of the old code, delete it, paste the new code, and tap Deploy. Your phone stays connected.'),
+      h('li', {}, 'If Settings → Safari inbox then says the Shortcut still carries the all-purpose key, tap Copy Shortcut script there and paste it into the Shortcut once more.')),
     h('button', { class: 'btn', onclick: async () => {
       try { copyText(await (await fetch('./worker/inbox-worker.js', { cache: 'no-store' })).text(), 'Inbox code copied. Paste it in Cloudflare.'); }
       catch (_) { toast('Could not load the code. Are you online?'); }
