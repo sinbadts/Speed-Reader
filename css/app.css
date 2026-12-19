@@ -261,6 +261,12 @@ details .btn { margin: 4px 6px 4px 0; }
 .mode-switch .btn { flex: 1; }
 .quiz-q textarea { margin-top: 8px; width: 100%; }
 .grade { margin: 8px 0 4px; }
+.choices.stack { grid-template-columns: 1fr; }
+.choices.stack .btn { text-align: left; white-space: normal; line-height: 1.3; }
+.blank-row { margin-top: 8px; }
+.blank-row .input { flex: 1; min-width: 0; }
+.smart-opts { padding-top: 4px; padding-bottom: 4px; }
+.smart-opts .setting { margin-top: 6px; }
 .grade-2 strong { color: var(--good, #2e9d57); }
 .grade-1 strong { color: var(--warn, #c98a12); }
 .grade-0 strong { color: var(--bad, #d0453b); }

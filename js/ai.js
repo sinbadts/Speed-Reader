@@ -25,15 +25,32 @@ export function questionCount(words) {
   return words > 5000 ? 5 : words > 1500 ? 4 : 3;
 }
 
-// Approximate cost of one check (writing the questions + grading), in dollars, or null if unknown.
-export function estimateCost(words, modelId) {
+// Approximate cost of one check, in dollars, or null if unknown. Typed answers take two
+// requests (writing the questions, then grading); the tap-to-answer formats take one.
+export function estimateCost(words, modelId, format = 'written') {
   const m = modelInfo(modelId);
   if (m.inPrice == null) return null;
   const passage = Math.min(words, MAX_WORDS) * TOKENS_PER_WORD;
-  const input = 2 * passage + 2000;
-  const output = 6000; // questions, grading and Claude's thinking
+  const graded = format === 'written';
+  const input = (graded ? 2 : 1) * passage + 2000;
+  const output = graded ? 6000 : 4500; // questions, summary, grading and Claude's thinking
   return (input * m.inPrice + output * m.outPrice) / 1e6;
 }
+
+// Question formats and levels for Smart checks.
+export const FORMATS = [
+  { id: 'mix', name: 'Both (multiple choice and fill in the blank)' },
+  { id: 'mc', name: 'Multiple choice' },
+  { id: 'blank', name: 'Fill in the blank' },
+  { id: 'written', name: 'Written answers (graded by Claude)' },
+];
+export const LEVELS = [
+  { id: 'easier', name: 'Easier' },
+  { id: 'standard', name: 'Standard' },
+  { id: 'harder', name: 'Harder' },
+];
+export const formatOf = (s) => (FORMATS.some((f) => f.id === s.aiFormat) ? s.aiFormat : 'mix');
+export const levelOf = (s) => (LEVELS.some((l) => l.id === s.aiLevel) ? s.aiLevel : 'standard');
 
 export function usageCost(usage, modelId) {
   const m = modelInfo(modelId);
@@ -155,22 +172,143 @@ function passageBlock(passage, title, label) {
   return `<passage title="${esc(title || '')}"${label ? ` part="${esc(label)}"` : ''}>\n${esc(passage)}\n</passage>`;
 }
 
-// passage: the text that was read. Returns { questions, cost, model }.
-export async function makeQuestions({ passage, title, label, count, model }) {
+const MC_ITEM = {
+  type: 'object',
+  properties: {
+    question: { type: 'string' },
+    correct_answer: { type: 'string' },
+    wrong_answers: { type: 'array', items: { type: 'string' } },
+    explanation: { type: 'string' },
+    evidence: { type: 'string' },
+  },
+  required: ['question', 'correct_answer', 'wrong_answers', 'explanation', 'evidence'],
+  additionalProperties: false,
+};
+const BLANK_ITEM = {
+  type: 'object',
+  properties: {
+    sentence: { type: 'string' },
+    answer: { type: 'string' },
+    also_accept: { type: 'array', items: { type: 'string' } },
+    wrong_answers: { type: 'array', items: { type: 'string' } },
+    explanation: { type: 'string' },
+    evidence: { type: 'string' },
+  },
+  required: ['sentence', 'answer', 'also_accept', 'wrong_answers', 'explanation', 'evidence'],
+  additionalProperties: false,
+};
+const WRITTEN_ITEM = QUESTION_SCHEMA.properties.questions.items;
+
+const LEVEL_TEXT = {
+  easier: 'Level: easier. The reader is still building speed, so keep it encouraging. Ask about the main point, the big events or steps, and what the author plainly says, not subtle inferences. '
+    + 'Anyone who followed the passage at all should get most of them right.',
+  standard: 'Level: standard. Test understanding, not trivia: the main point, the author\'s argument or reasoning, cause and effect, and how ideas connect. '
+    + 'For fiction, ask about motives, turning points, and what changed and why.',
+  harder: 'Level: harder. Ask about reasoning, implications, how parts of the passage relate, and what can fairly be inferred. '
+    + 'For fiction, ask about motives, turning points, and what changed and why.',
+};
+const WRONG_TEXT = {
+  easier: 'Wrong answers must be plausible-sounding but clearly wrong to someone who read the passage.',
+  standard: 'Wrong answers must be plausible to someone who skimmed, about the same length and style as the right one, and clearly wrong given the passage.',
+  harder: 'Wrong answers should be close: things a careless reader could believe, about the same length and style as the right one, but still clearly wrong given the passage.',
+};
+
+// How many of each kind of question to ask.
+export function questionPlan(format, count) {
+  if (format === 'mix') { const mc = Math.ceil(count / 2); return { mc, blank: count - mc, written: 0 }; }
+  return { mc: format === 'mc' ? count : 0, blank: format === 'blank' ? count : 0, written: format === 'written' ? count : 0 };
+}
+
+const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const clean = (list, avoid) => {
+  const seen = new Set(avoid.map((x) => x.trim().toLowerCase()));
+  return (list || []).map((x) => String(x).trim()).filter((x) => x && !seen.has(x.toLowerCase()) && (seen.add(x.toLowerCase()), true));
+};
+
+// passage: the text that was read. Returns { questions, summary, points, cost, model }.
+// Each question has a kind: 'mc' (choices, answer), 'blank' (question with _____, answer,
+// accept, choices) or 'written' (question, answer, key_points). Summary comes from the same
+// request, so seeing it first costs nothing extra.
+export async function makeQuestions({ passage, title, label, count, model, format = 'written', level = 'standard' }) {
+  const plan = questionPlan(format, count);
   const system = 'You write reading-comprehension questions for one adult who has just speed-read a passage and wants to know whether they really understood it. '
-    + 'Test understanding, not trivia: the main point, the author\'s argument or reasoning, cause and effect, how ideas connect, and what can fairly be inferred. '
-    + 'For fiction, ask about motives, turning points, and what changed and why. At most one question may be about a specific fact, and only an important one. '
-    + 'Every question must be answerable from the passage alone in a sentence or two. Never ask about wording, minor names, dates or numbers. '
+    + LEVEL_TEXT[level] + ' '
+    + 'At most one question may be about a specific fact, and only an important one. '
+    + 'Every question must be answerable from the passage alone. Never ask about wording, minor names, dates or numbers. '
     + 'Write in plain American English.';
-  const user = `${passageBlock(passage, title, label)}\n\nWrite exactly ${count} questions, in the order the ideas appear in the passage. For each, give:\n`
-    + '- question: the question, one sentence\n'
-    + '- answer: a model answer in one or two sentences\n'
-    + '- key_points: the one to three points a good answer must contain\n'
-    + '- evidence: a short quote from the passage (under 25 words) that supports the answer';
-  const { parsed, cost } = await ask(request(model, system, user, QUESTION_SCHEMA, 'medium'));
-  const questions = (parsed.questions || []).filter((q) => q.question).slice(0, count);
+  const parts = [];
+  const props = {
+    summary: { type: 'string' },
+    key_points: { type: 'array', items: { type: 'string' } },
+  };
+  parts.push('summary: three to five sentences giving the main point of this passage and how it develops, for the reader to look over before the questions.');
+  parts.push('key_points: three to six short points, one sentence each, in the order they appear.');
+  if (plan.mc) {
+    props.multiple_choice = { type: 'array', items: MC_ITEM };
+    parts.push(`multiple_choice: exactly ${plan.mc} multiple-choice questions. Each has a one-sentence question, the correct_answer, and exactly three wrong_answers. ${WRONG_TEXT[level]} `
+      + 'Never use "all of the above" or "none of the above". explanation: one sentence saying why the right answer is right. evidence: a short quote from the passage (under 25 words).');
+  }
+  if (plan.blank) {
+    props.fill_in = { type: 'array', items: BLANK_ITEM };
+    parts.push(`fill_in: exactly ${plan.blank} fill-in-the-blank items. Each sentence is your own one-sentence statement of an important idea from the passage (not a copied sentence), with one key word or short phrase (one to three words) replaced by _____. `
+      + 'The blank must be the heart of the idea (a key term, person, cause or result), not a filler word, and only one answer should fit given the passage. '
+      + 'answer: the missing word or phrase. also_accept: other wordings that mean the same and should count as right (synonyms, singular/plural), or an empty list. '
+      + `wrong_answers: exactly three other words or phrases of the same kind that fit the sentence grammatically. ${WRONG_TEXT[level]} `
+      + 'explanation: one sentence. evidence: a short quote from the passage (under 25 words).');
+  }
+  if (plan.written) {
+    props.questions = { type: 'array', items: WRITTEN_ITEM };
+    parts.push(`questions: exactly ${plan.written} open questions the reader answers in a sentence or two. For each: question (one sentence), answer (a model answer in one or two sentences), key_points (the one to three points a good answer must contain), evidence (a short quote from the passage, under 25 words).`);
+  }
+  const schema = { type: 'object', properties: props, required: Object.keys(props), additionalProperties: false };
+  const user = `${passageBlock(passage, title, label)}\n\nWrite the following, with questions in the order the ideas appear in the passage:\n- ${parts.join('\n- ')}`;
+  const { parsed, cost } = await ask(request(model, system, user, schema, 'medium'));
+
+  const mc = (parsed.multiple_choice || []).filter((q) => q.question && q.correct_answer).slice(0, plan.mc).map((q) => {
+    const answer = q.correct_answer.trim();
+    const wrong = clean(q.wrong_answers, [answer]).slice(0, 3);
+    return { kind: 'mc', question: q.question, answer, choices: shuffle([answer, ...wrong]), explanation: q.explanation || '', evidence: q.evidence || '' };
+  }).filter((q) => q.choices.length >= 3);
+  const blank = (parsed.fill_in || []).filter((q) => q.sentence && q.answer && /_{3,}/.test(q.sentence)).slice(0, plan.blank).map((q) => {
+    const answer = q.answer.trim();
+    const accept = clean(q.also_accept, [answer]);
+    return {
+      kind: 'blank', question: q.sentence.replace(/_{3,}/, '_____'), answer, accept,
+      choices: shuffle([answer, ...clean(q.wrong_answers, [answer, ...accept]).slice(0, 3)]),
+      explanation: q.explanation || '', evidence: q.evidence || '',
+    };
+  });
+  const written = (parsed.questions || []).filter((q) => q.question).slice(0, plan.written).map((q) => ({ kind: 'written', ...q }));
+  // Mix: alternate the two kinds, as the passage goes.
+  const questions = [];
+  for (let i = 0; i < Math.max(mc.length, blank.length); i++) { if (mc[i]) questions.push(mc[i]); if (blank[i]) questions.push(blank[i]); }
+  questions.push(...written);
   if (!questions.length) throw aiError('Claude did not write any questions. Try again.', 'EMPTY');
-  return { questions, cost, model };
+  return { questions, summary: parsed.summary || '', points: (parsed.key_points || []).slice(0, 8), cost, model, format, level };
+}
+
+// Fill in the blank, typed: forgiving about case, punctuation, "the/a", plurals and small typos.
+const norm = (t) => String(t).toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/[’']/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\b(the|a|an)\b/g, ' ').replace(/\s+/g, ' ').trim();
+const stem = (t) => t.split(' ').map((w) => w.replace(/(ies)$/, 'y').replace(/(es|s)$/, '')).join(' ');
+function editDistance(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  }
+  return d[a.length][b.length];
+}
+export function blankMatches(typed, answer, accept = []) {
+  const t = norm(typed);
+  if (!t) return false;
+  return [answer, ...accept].some((a) => {
+    const n = norm(a);
+    if (!n) return false;
+    if (t === n || stem(t) === stem(n)) return true;
+    const slack = n.length >= 9 ? 2 : n.length >= 5 ? 1 : 0; // small typos in longer words
+    return editDistance(stem(t), stem(n)) <= slack;
+  });
 }
 
 // Returns { results: [{score 0-2, feedback}], overall, cost }.
