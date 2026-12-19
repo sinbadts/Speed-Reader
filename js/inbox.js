@@ -65,8 +65,38 @@ export async function connectInbox(rawUrl) {
     }
     throw e;
   }
-  await saveSettings({ inboxUrl: url, inboxConnected: true });
+  await saveSettings({ inboxUrl: url, inboxConnected: true, inboxSendKeyFor: '' });
   return url;
+}
+
+// ---------- The Shortcut's send-only key (inbox code version 5 and later) ----------
+// The Shortcut runs inside the web page you share, so it carries a second key that can
+// only drop articles into the inbox. The app's own token (inbox, books, Smart questions)
+// never leaves the app.
+
+// Which key the Shortcut should carry. With older inbox code (or offline) it falls back
+// to the app token, as before. Does not change anything on the inbox.
+export async function shortcutKeyInfo() {
+  const s = await getSettings();
+  let sendKey = s.inboxSendKey;
+  if (!sendKey) { sendKey = newToken(); await saveSettings({ inboxSendKey: sendKey }); }
+  let version = 0;
+  try {
+    version = (await call(s.inboxUrl, s.inboxToken, '/api/version', { timeout: 8000 })).version || 0;
+  } catch (_) {
+    // Offline: use what worked last time.
+    if (s.inboxSendKeyFor === s.inboxUrl) return { key: sendKey, sendOnly: true, version: 5, offline: true };
+    return { key: s.inboxToken, sendOnly: false, version: 0, offline: true };
+  }
+  return version >= 5 ? { key: sendKey, sendOnly: true, version } : { key: s.inboxToken, sendOnly: false, version };
+}
+
+// Tell the inbox to accept the send-only key (and stop accepting the app token from
+// Shortcuts). Call it right after the new script has been copied.
+export async function registerSendKey() {
+  const s = await getSettings();
+  await call(s.inboxUrl, s.inboxToken, '/api/send-key', { method: 'POST', body: s.inboxSendKey, headers: { 'Content-Type': 'text/plain' } });
+  await saveSettings({ inboxSendKeyFor: s.inboxUrl });
 }
 
 export async function disconnectInbox() {
