@@ -114,6 +114,9 @@ export const DEFAULT_SETTINGS = {
   aiQuiz: false, // Smart questions (Claude) by default
   aiModel: 'claude-haiku-5-5', // or 'claude-sonnet-5-5', or 'custom' (aiModelCustom)
   aiModelCustom: '',
+  aiFormat: 'mix', // Smart questions: 'mix', 'mc', 'blank' or 'written' (typed, graded by Claude)
+  aiLevel: 'standard', // 'easier', 'standard' or 'harder'
+  aiSummaryFirst: true, // show Claude's summary of the passage before the questions
   aiSpent: 0, // estimated dollars spent on Smart questions, this phone
 };
 

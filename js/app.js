@@ -5,14 +5,14 @@ import { importFromUrl, importEpub, importPdf, stripGutenberg } from './importer
 import { renderReader } from './reader.js';
 import { renderStats } from './stats.js';
 import { buildQuiz } from './quiz.js';
-import { MODELS, DEFAULT_MODEL, MAX_WORDS, modelInfo, chosenModel, questionCount, estimateCost, money, makeQuestions, gradeAnswers, testSetup } from './ai.js';
+import { MODELS, DEFAULT_MODEL, MAX_WORDS, FORMATS, LEVELS, formatOf, levelOf, blankMatches, modelInfo, chosenModel, questionCount, estimateCost, money, makeQuestions, gradeAnswers, testSetup } from './ai.js';
 import { exportBackup, importBackup } from './backup.js';
 import { h, toast, modal, deleteDocWithUndo, getSettings, saveSettings, applyTheme, getPaces, READ_FONTS } from './ui.js';
 import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js';
 import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook, shortcutKeyInfo, registerSendKey } from './inbox.js';
 
-export const APP_VERSION = '1.28.0';
+export const APP_VERSION = '1.29.0';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -566,51 +566,177 @@ async function renderQuiz(docId, params) {
     });
   }
 
-  // ----- Smart questions: written and graded by Claude through the inbox.
-  let smartState = null; // kept so switching back and forth doesn't ask Claude again
+  // ----- Smart questions: written by Claude through the inbox. Multiple choice and fill in
+  // the blank are scored here on the phone; written answers are graded by Claude.
+  const smartCache = {}; // by format and level, so switching back and forth doesn't ask Claude again
+  let smartRun = 0;
+  let optsOpen = false; // keep Question options open after a change
+  let started = false; // past the summary (stays so after changing the format)
+  const opts = { aiFormat: formatOf(settings), aiLevel: levelOf(settings), aiSummaryFirst: settings.aiSummaryFirst !== false };
+  const summaryOf = () => `${FORMATS.find((f) => f.id === opts.aiFormat).name.replace(/ \(.*\)$/, '')} · ${LEVELS.find((l) => l.id === opts.aiLevel).name}${opts.aiSummaryFirst ? ' · summary first' : ''}`;
+
+  function smartOptions() {
+    const fmt = h('select', { class: 'input' }, FORMATS.map((f) => h('option', { value: f.id }, f.name)));
+    fmt.value = opts.aiFormat;
+    const lvl = h('select', { class: 'input' }, LEVELS.map((l) => h('option', { value: l.id }, l.name)));
+    lvl.value = opts.aiLevel;
+    const sum = h('input', { type: 'checkbox' });
+    sum.checked = opts.aiSummaryFirst;
+    const change = async (patch) => { Object.assign(opts, patch); optsOpen = true; await saveSettings(patch); smart(); };
+    fmt.addEventListener('change', () => change({ aiFormat: fmt.value }));
+    lvl.addEventListener('change', () => change({ aiLevel: lvl.value }));
+    sum.addEventListener('change', () => change({ aiSummaryFirst: sum.checked }));
+    const el = h('details', { class: 'card small smart-opts', open: optsOpen || undefined }, h('summary', {}, `Question options: ${summaryOf()}`),
+      h('label', { class: 'setting stack' }, h('span', {}, 'Format'), fmt),
+      h('label', { class: 'setting stack' }, h('span', {}, 'Level'), lvl),
+      h('label', { class: 'setting check' }, sum, h('span', {}, 'Show a summary before the questions')),
+      h('p', { class: 'muted' }, 'A new format or level asks Claude for new questions. The summary comes with the questions, so it costs nothing extra.'));
+    el.addEventListener('toggle', () => { optsOpen = el.open; });
+    return el;
+  }
+
   async function smart() {
+    const run = ++smartRun;
+    body.replaceChildren();
     Object.assign(result, { mode: 'ai', score: 0, total: 0, extra: {} });
     const model = chosenModel(settings);
     const info = modelInfo(model);
+    const { aiFormat: format, aiLevel: level } = opts;
     const usedFrom = Math.max(from, to - MAX_WORDS + 1);
     const passage = words.slice(usedFrom, to + 1).join(' ');
+    const area = h('div');
+    body.append(smartOptions(), area);
     const fallback = (e) => {
       const box = h('div', { class: 'card error small' }, h('p', {}, e.message));
       if (e.code === 'OLD_WORKER') box.append(updateInboxSteps());
       if (['NO_KEY', 'BAD_KEY', 'NO_CREDIT', 'BAD_MODEL'].includes(e.code)) box.append(h('p', {}, h('a', { href: '#/settings?focus=ai' }, 'Open Settings → Smart questions')));
       box.append(h('button', { class: 'btn', onclick: () => showMode('local') }, 'Use the quick check instead'));
-      body.replaceChildren(box);
+      area.replaceChildren(box);
     };
-    if (span < 150) { body.append(h('p', {}, 'Smart questions need at least 150 words of reading. Use the quick check for now, or read on.')); return; }
-    if (!smartState) {
-      const est = estimateCost(span, model);
-      const wait = h('p', { class: 'muted' }, `Claude is writing questions… (${info.name}${est != null ? `, about ${money(est)} for this check` : ''})`);
-      body.append(wait);
+    if (span < 150) { area.append(h('p', {}, 'Smart questions need at least 150 words of reading. Use the quick check for now, or read on.')); return; }
+    const key = `${format}/${level}`;
+    if (!smartCache[key]) {
+      const est = estimateCost(span, model, format);
+      area.append(h('p', { class: 'muted' }, `Claude is writing questions… (${info.name}${est != null ? `, about ${money(est)} for this check` : ''})`));
       try {
         const count = questionCount(Math.min(span, MAX_WORDS));
-        smartState = { ...(await makeQuestions({ passage, title: doc.title, label, count, model })), answers: [], graded: null };
+        const made = await makeQuestions({ passage, title: doc.title, label, count, model, format, level });
+        smartCache[key] = { ...made, answers: [], picks: [], graded: null };
       } catch (e) {
-        if (mode === 'ai') fallback(e);
+        if (mode === 'ai' && run === smartRun) fallback(e);
         return;
       }
-      if (mode !== 'ai') return; // switched away while waiting
-      body.replaceChildren();
+      if (mode !== 'ai' || run !== smartRun) return; // switched away while waiting
+      area.replaceChildren();
     }
-    const st = smartState;
-    result.extra = { model };
-    if (usedFrom > from) body.append(h('p', { class: 'muted small' }, `This stretch is long, so the questions cover the last ${MAX_WORDS.toLocaleString()} words.`));
-    body.append(h('p', { class: 'muted small' }, 'Answer in your own words. A sentence or two is plenty, and spelling doesn\'t count.'));
+    const st = smartCache[key];
+    if (usedFrom > from) area.append(h('p', { class: 'muted small' }, `This stretch is long, so the questions cover the last ${MAX_WORDS.toLocaleString()} words.`));
+
+    const summaryCard = (open) => h('details', { class: 'card summary', open: open || undefined },
+      h('summary', {}, 'Summary of this passage'),
+      h('p', {}, st.summary),
+      st.points.length ? h('ul', {}, st.points.map((p) => h('li', {}, p))) : '');
+    const questionsArea = h('div');
+    const showQuestions = () => (st.format === 'written' ? writtenQuestions(st, questionsArea) : tapQuestions(st, questionsArea));
+    if (opts.aiSummaryFirst && st.summary) {
+      if (!started) {
+        const startBtn = h('button', { class: 'btn primary' }, 'Start the questions');
+        const card = summaryCard(true);
+        area.append(card, startBtn, questionsArea);
+        startBtn.addEventListener('click', () => { started = true; card.open = false; startBtn.remove(); showQuestions(); });
+        return;
+      }
+      area.append(summaryCard(false));
+    }
+    area.append(questionsArea);
+    showQuestions();
+  }
+
+  const baseExtra = (st) => ({ model: st.model, format: st.format, level: st.level, summaryFirst: !!(opts.aiSummaryFirst && st.summary) });
+
+  // Multiple choice and fill in the blank: scored on the phone as you answer.
+  function tapQuestions(st, el) {
+    const update = () => {
+      const right = st.picks.filter((p) => p && p.right).length;
+      Object.assign(result, { mode: 'ai', score: right, total: st.questions.length });
+      result.extra = {
+        ...baseExtra(st), cost: st.cost || 0,
+        items: st.questions.map((q, n) => ({ q: q.question, a: st.picks[n]?.chosen || '', score: st.picks[n]?.right ? 2 : 0, feedback: q.explanation })),
+      };
+      const done = st.picks.filter(Boolean).length;
+      status.replaceChildren(done === st.questions.length
+        ? h('span', {}, h('strong', {}, `Score: ${right} of ${st.questions.length}. `), st.cost ? h('span', { class: 'muted' }, `This check cost about ${money(st.cost)}.`) : '')
+        : `${done} of ${st.questions.length} answered.`);
+    };
+    const status = h('p', { class: 'small' });
+    const kinds = new Set(st.questions.map((q) => q.kind));
+    el.append(h('p', { class: 'muted small' }, kinds.has('blank')
+      ? 'Tap an answer, or type the missing word or phrase. Spelling doesn\'t have to be perfect.'
+      : 'Tap the best answer.'));
+    st.questions.forEach((q, n) => {
+      const box = h('div', { class: 'card quiz-q' }, h('p', {}, h('strong', {}, `${n + 1}. `), q.question));
+      const answerArea = h('div');
+      box.append(answerArea);
+      el.append(box);
+      const finish = (chosen, right) => {
+        st.picks[n] = { chosen, right };
+        showChoices(true);
+        update();
+      };
+      const reveal = () => {
+        const p = st.picks[n];
+        if (!p) return;
+        box.append(
+          h('p', { class: `grade grade-${p.right ? 2 : 0}` }, h('strong', {}, p.right ? '✓ Right' : `✗ The answer is “${q.answer}”`), q.choices.includes(p.chosen) ? '' : ` (you typed “${p.chosen}”)`, q.explanation ? ` · ${q.explanation}` : ''),
+          q.evidence ? h('p', { class: 'muted small' }, `From the text: “${q.evidence}”`) : '');
+      };
+      // Answer buttons; after answering they show which was right.
+      function showChoices(answered) {
+        const btns = q.choices.map((c) => h('button', { class: 'btn choice' }, c));
+        btns.forEach((b, i) => {
+          const c = q.choices[i];
+          if (answered) {
+            b.disabled = true;
+            if (c === q.answer) { b.classList.add('correct'); b.textContent = '✓ ' + c; } else if (c === st.picks[n].chosen) { b.classList.add('wrong'); b.textContent = '✗ ' + c; }
+          } else b.addEventListener('click', () => finish(c, c === q.answer));
+        });
+        answerArea.replaceChildren(h('div', { class: 'choices stack' }, btns));
+        if (answered) reveal();
+      }
+      if (st.picks[n]) { showChoices(true); return; }
+      if (q.kind === 'mc') { showChoices(false); return; }
+      // Fill in the blank: type it, or show the choices.
+      const input = h('input', { class: 'input', placeholder: 'Missing word or phrase', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'done' });
+      const check = h('button', { class: 'btn' }, 'Check');
+      const typed = () => {
+        if (!input.value.trim()) { toast('Type your answer first, or tap Show choices.'); return; }
+        finish(input.value.trim(), blankMatches(input.value, q.answer, q.accept));
+      };
+      check.addEventListener('click', typed);
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); typed(); } });
+      const choicesLink = h('button', { class: 'link small' }, 'Show choices');
+      choicesLink.addEventListener('click', () => showChoices(false));
+      answerArea.append(h('div', { class: 'row blank-row' }, input, check), q.choices.length >= 3 ? choicesLink : '');
+    });
+    el.append(status);
+    update();
+  }
+
+  // Written answers, graded by Claude (a second request).
+  function writtenQuestions(st, el) {
+    result.extra = baseExtra(st);
+    el.append(h('p', { class: 'muted small' }, 'Answer in your own words. A sentence or two is plenty, and spelling doesn\'t count.'));
     const boxes = st.questions.map((q, n) => {
       const ta = h('textarea', { class: 'input', rows: 3, placeholder: 'Your answer' });
       ta.value = st.answers[n] || '';
       ta.addEventListener('input', () => { st.answers[n] = ta.value; });
       const box = h('div', { class: 'card quiz-q' }, h('p', {}, h('strong', {}, `${n + 1}. `), q.question), ta);
-      body.append(box);
+      el.append(box);
       return { box, ta };
     });
     const gradeBtn = h('button', { class: 'btn primary' }, 'Grade my answers');
     const status = h('p', { class: 'muted small' });
-    body.append(gradeBtn, status);
+    el.append(gradeBtn, status);
 
     const showGrades = () => {
       const g = st.graded;
@@ -629,7 +755,7 @@ async function renderQuiz(docId, params) {
       result.score = points / 2;
       result.total = st.questions.length;
       result.extra = {
-        model, cost: (st.cost || 0) + (g.cost || 0),
+        ...baseExtra(st), cost: (st.cost || 0) + (g.cost || 0),
         items: st.questions.map((q, n) => ({ q: q.question, a: st.answers[n] || '', score: g.results[n].score, feedback: g.results[n].feedback })),
       };
       const costLine = result.extra.cost ? ` This check cost about ${money(result.extra.cost)}.` : '';
@@ -641,8 +767,8 @@ async function renderQuiz(docId, params) {
       if (!st.answers.some((a) => (a || '').trim())) { toast('Type at least one answer first.'); return; }
       gradeBtn.disabled = true; gradeBtn.textContent = 'Claude is grading…';
       try {
-        st.graded = await gradeAnswers({ passage, title: doc.title, label, questions: st.questions, answers: st.answers, model });
-        if (mode === 'ai') showGrades();
+        st.graded = await gradeAnswers({ passage: words.slice(Math.max(from, to - MAX_WORDS + 1), to + 1).join(' '), title: doc.title, label, questions: st.questions, answers: st.answers, model: st.model });
+        if (mode === 'ai' && gradeBtn.isConnected) showGrades(); // else it shows next time
       } catch (e) {
         gradeBtn.disabled = false; gradeBtn.textContent = 'Grade my answers';
         status.replaceChildren(e.message, e.code === 'OLD_WORKER' ? updateInboxSteps() : '');
@@ -1070,7 +1196,7 @@ async function inboxCard() {
 async function aiCard() {
   const s = await getSettings();
   const card = h('section', { class: 'card', id: 'ai' }, h('h2', {}, 'Smart questions (Claude)'),
-    h('p', { class: 'small' }, 'Claude writes 3 to 5 questions about what you just read, testing the main ideas and reasoning rather than single words. You answer in your own words, and Claude grades each answer and says briefly what you missed. Needs the internet and the Safari inbox. When you are offline, the quick check is used.'));
+    h('p', { class: 'small' }, 'Claude writes 3 to 5 questions about the ideas in what you just read, plus a short summary. Choose multiple choice, fill in the blank, both, or written answers that Claude grades and comments on. Needs the internet and the Safari inbox. When you are offline, the quick check is used.'));
 
   const check = h('input', { type: 'checkbox' });
   check.checked = !!s.aiQuiz;
@@ -1080,6 +1206,14 @@ async function aiCard() {
     MODELS.map((m) => h('option', { value: m.id }, `${m.name} (${m.note})`)),
     h('option', { value: 'custom' }, 'Other model (type its ID)'));
   sel.value = s.aiModel || DEFAULT_MODEL;
+  const fmt = h('select', { class: 'input' }, FORMATS.map((f) => h('option', { value: f.id }, f.name)));
+  fmt.value = formatOf(s);
+  const lvl = h('select', { class: 'input' }, LEVELS.map((l) => h('option', { value: l.id }, l.name)));
+  lvl.value = levelOf(s);
+  const sumFirst = h('input', { type: 'checkbox' });
+  sumFirst.checked = s.aiSummaryFirst !== false;
+  lvl.addEventListener('change', () => saveSettings({ aiLevel: lvl.value }));
+  sumFirst.addEventListener('change', () => saveSettings({ aiSummaryFirst: sumFirst.checked }));
   const custom = h('input', { class: 'input', placeholder: 'Model ID, e.g. claude-haiku-5-5', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', value: s.aiModelCustom || '' });
   const customRow = h('div', { class: 'small' }, custom,
     h('p', { class: 'muted' }, 'For a newer model, copy its exact ID from Anthropic\'s models page (platform.claude.com/docs → Models overview). The cost estimate only knows the two models above. Your inbox also has to allow it: in Cloudflare, add a plain variable AI_MODELS on the worker with the model ID.'));
@@ -1087,12 +1221,13 @@ async function aiCard() {
   const refresh = () => {
     customRow.hidden = sel.value !== 'custom';
     const m = sel.value === 'custom' ? (custom.value.trim() || '') : sel.value;
-    const parts = [1500, 5000, 40000].map((w) => `${w.toLocaleString()} words ≈ ${money(estimateCost(w, m))}`);
+    const parts = [1500, 5000, 40000].map((w) => `${w.toLocaleString()} words ≈ ${money(estimateCost(w, m, fmt.value))}`);
     costNote.textContent = m && modelInfo(m).inPrice != null
       ? `Approximate cost per check: ${parts.join(' · ')}.`
       : 'Cost per check: unknown for this model. Your Claude Console shows actual usage.';
   };
   sel.addEventListener('change', () => { saveSettings({ aiModel: sel.value }); refresh(); });
+  fmt.addEventListener('change', () => { saveSettings({ aiFormat: fmt.value }); refresh(); });
   custom.addEventListener('change', () => { saveSettings({ aiModelCustom: custom.value.trim() }); refresh(); });
   refresh();
 
@@ -1114,6 +1249,10 @@ async function aiCard() {
 
   card.append(
     h('label', { class: 'setting check' }, check, h('span', {}, 'Use Smart questions by default (you can switch on the check screen)')),
+    h('label', { class: 'setting stack' }, h('span', {}, 'Question format'), fmt),
+    h('label', { class: 'setting stack' }, h('span', {}, 'Level'), lvl),
+    h('label', { class: 'setting check' }, sumFirst, h('span', {}, 'Show a summary of the passage before the questions')),
+    h('p', { class: 'muted small' }, 'You can also change these on the check screen, under Question options. Multiple choice and fill in the blank are scored on the phone, so a check is one request to Claude; written answers take two.'),
     h('label', { class: 'setting stack' }, h('span', {}, 'Model'), sel), customRow, costNote,
     h('p', { class: 'muted small' }, 'Prices (Anthropic, December 2026), per million tokens in / out: Haiku 5.5 $0.10 / $0.50 · Sonnet 5.5 $2 / $10. A million tokens is roughly 600,000 words.'),
     spent, testBtn, testOut,
@@ -1127,7 +1266,7 @@ async function aiCard() {
         h('li', {}, 'Update the inbox code (below) so it has the Smart questions route.'),
         h('li', {}, 'Come back here and tap "Test the setup".')),
       updateInboxSteps(),
-      h('p', { class: 'muted' }, 'The key lives only in Cloudflare as a hidden secret: not in this app, not on GitHub, and not in the Shortcut. Only requests carrying this phone\'s private inbox token can use it, at most 60 a day (one check is 2), with only the models above. If you ever worry about it, delete the key in the Claude Console; nothing else is affected.')));
+      h('p', { class: 'muted' }, 'The key lives only in Cloudflare as a hidden secret: not in this app, not on GitHub, and not in the Shortcut. Only requests carrying this phone\'s private inbox token can use it, at most 60 a day (a check is 1, or 2 with written answers), with only the models above. If you ever worry about it, delete the key in the Claude Console; nothing else is affected.')));
   return card;
 }
 
