@@ -13,7 +13,7 @@ import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js
 import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook, shortcutKeyInfo, registerSendKey } from './inbox.js';
 
-export const APP_VERSION = '1.32.1';
+export const APP_VERSION = '1.32.2';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -1314,6 +1314,7 @@ async function aiCard() {
 
 function updateInboxSteps() {
   return h('div', { class: 'small' },
+    h('p', {}, 'The inbox now updates itself: a minute or two after a new version is merged on GitHub, GitHub sends the new inbox code to Cloudflare. Use these steps only if the app still says your inbox is running older code after that.'),
     h('ol', { class: 'small steps' },
       h('li', {}, 'Tap "Copy inbox code" below. A computer is easiest: open this app\'s address there, go to Settings, and copy from there.'),
       h('li', {}, 'At dash.cloudflare.com open Build → Compute → Workers → speed-reader-inbox → Edit code (the </> icon).'),
