@@ -3,6 +3,7 @@ import { db, uid } from './db.js';
 import { tokenize, sentenceStart, formatDuration, docKind, findNames, capKey, nameRunLength, leadingTitles, isNameJoiner, numberRunLength, digitCount, compactNumber, figIndex, withoutFigures, FIG_LABEL } from './text.js';
 import { chosenModel, modelInfo, estimateSummaryCost, summarize, money } from './ai.js';
 import { Pacer, splitForDisplay } from './rsvp.js';
+import { drawScans } from './scans.js';
 import { h, modal, toast, deleteDocWithUndo, applyTheme, getSettings, saveSettings, getPaces, READ_FONTS, readFontStack } from './ui.js';
 
 export async function renderReader(root, docId, mode, navigate) {
@@ -1196,6 +1197,7 @@ export async function renderReader(root, docId, mode, navigate) {
       ['search', 'Search'],
       isArticle && ['summary', 'Summary'],
       ['about', 'About'],
+      !isArticle && ['scans', 'Scans'],
     ].filter(Boolean);
     let current = tab || (tabs.some(([k]) => k === lastPanelTab) ? lastPanelTab : tabs[0][0]);
     const body = h('div', { class: 'panel-body' });
@@ -1214,6 +1216,11 @@ export async function renderReader(root, docId, mode, navigate) {
       else if (current === 'bookmarks') drawBookmarks();
       else if (current === 'search') drawSearch();
       else if (current === 'about') drawAbout();
+      else if (current === 'scans') drawScans(body, {
+        doc, words,
+        isOpen: () => current === 'scans' && body.isConnected,
+        onSaveViews: (views) => { doc.scanViews = views; persist(); },
+      });
       else drawSummary();
     }
 
