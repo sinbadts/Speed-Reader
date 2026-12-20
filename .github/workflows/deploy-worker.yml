@@ -1,0 +1,45 @@
+# Deploys the inbox code (worker/inbox-worker.js) to Cloudflare after every merge
+# that changes it, so it never has to be pasted into Cloudflare by hand.
+# It only replaces the code; the INBOX storage, secrets and variables set in the
+# Cloudflare dashboard are carried over (see .github/scripts/deploy-worker.sh).
+#
+# Needs two repository secrets (Settings → Secrets and variables → Actions):
+#   CLOUDFLARE_API_TOKEN   a token with only "Workers Scripts: Edit"
+#   CLOUDFLARE_ACCOUNT_ID  the Cloudflare account ID
+# Until both are there, the job skips without failing.
+name: Deploy inbox worker
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - worker/inbox-worker.js
+      - .github/workflows/deploy-worker.yml
+      - .github/scripts/deploy-worker.sh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-worker
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Deploy to Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::warning::The CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets aren't set yet, so the inbox was not updated."
+            exit 0
+          fi
+          .github/scripts/deploy-worker.sh

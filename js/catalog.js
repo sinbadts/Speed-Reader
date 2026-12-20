@@ -97,7 +97,7 @@ export async function downloadCatalog(onProgress = () => {}) {
   try {
     const res = await fetch(`${s.inboxUrl}/books/catalog`, { headers: { Authorization: 'Bearer ' + s.inboxToken }, cache: 'no-store', signal: ctrl.signal });
     if (res.status === 404) {
-      const e = new Error('Your inbox is running older code. Paste the new inbox code into Cloudflare once (steps below).');
+      const e = new Error('Your inbox is running older code. It usually updates itself within a few minutes; if not, paste the new inbox code into Cloudflare (steps below).');
       e.code = 'OLD_WORKER';
       throw e;
     }

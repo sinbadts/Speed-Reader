@@ -86,7 +86,7 @@ async function ask(body, { timeout = 120000 } = {}) {
   } finally { clearTimeout(timer); }
   let data = {};
   try { data = await res.json(); } catch (_) { /* not JSON */ }
-  if (res.status === 404) throw aiError('Your inbox is running the older code. Paste the new inbox code into Cloudflare once (steps below).', 'OLD_WORKER');
+  if (res.status === 404) throw aiError('Your inbox is running the older code. It usually updates itself within a few minutes; if not, paste the new inbox code into Cloudflare (steps below).', 'OLD_WORKER');
   if (data.code === 'NO_KEY') throw aiError('Your inbox has no Claude API key yet. Follow the setup steps in Settings → Smart questions.', 'NO_KEY');
   if (data.code === 'DAILY_LIMIT') throw aiError(`${data.error} This limit protects your Claude credit. To raise it, add a plain variable AI_DAILY_LIMIT on the inbox worker in Cloudflare.`, 'DAILY_LIMIT');
   if (data.code === 'MODEL_NOT_ALLOWED') throw aiError(`${data.error}. Pick one of those in Settings, or allow this model by adding a plain variable AI_MODELS on the inbox worker in Cloudflare.`, 'BAD_MODEL');
