@@ -1,6 +1,6 @@
 // App entry: routing and the library / add / quiz / settings / help screens.
-import { db, uid, requestPersistence } from './db.js';
-import { cleanText, countWords, splitTitle, tokenize, formatDuration, docKind } from './text.js';
+import { db, uid, requestPersistence, sweepImages } from './db.js';
+import { cleanText, countWords, splitTitle, tokenize, formatDuration, docKind, withoutFigures } from './text.js';
 import { importFromUrl, importEpub, importPdf, stripGutenberg } from './importers.js';
 import { renderReader } from './reader.js';
 import { renderStats } from './stats.js';
@@ -12,7 +12,7 @@ import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js
 import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook, shortcutKeyInfo, registerSendKey } from './inbox.js';
 
-export const APP_VERSION = '1.29.0';
+export const APP_VERSION = '1.30.0';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -71,7 +71,7 @@ async function addResumeBar() {
 }
 
 // ---------- saving new items ----------
-async function saveDoc({ title, text, source = '', chapters = null }, { reuseExisting = false } = {}) {
+async function saveDoc({ title, text, source = '', chapters = null, startAt = 0, meta = null, figures = null, images = null }, { reuseExisting = false } = {}) {
   const clean = cleanText(text);
   const wordCount = countWords(clean);
   if (wordCount < 1) throw new Error('There is no text to save.');
@@ -92,6 +92,28 @@ async function saveDoc({ title, text, source = '', chapters = null }, { reuseExi
     id: uid(), title: (title || 'Untitled').trim().slice(0, 200), source, text: clean, wordCount,
     position: 0, chapters, addedAt: Date.now(), lastReadAt: null, finishedAt: null,
   };
+  // EPUB books: start at the first real chapter (front matter stays in Contents).
+  if (startAt > 0 && startAt < wordCount) { doc.startAt = startAt; doc.position = startAt; }
+  if (meta) doc.meta = meta;
+  // Pictures: only those still in the text (the Gutenberg license pages are cut out, for one).
+  if (figures && figures.length && images && images.length) {
+    const used = new Set();
+    for (const m of clean.matchAll(/⟦fig:(\d+)⟧/g)) used.add(Number(m[1]));
+    const imgs = new Set([...used].map((k) => figures[k]?.img).filter((x) => x != null));
+    if (used.size) {
+      doc.figures = figures.map((f, k) => (used.has(k) ? f : null));
+      try {
+        for (const k of imgs) {
+          const im = images[k];
+          await db.put('images', { key: `${doc.id}/${k}`, docId: doc.id, type: im.type, w: im.w, h: im.h, data: im.data });
+        }
+      } catch (e) {
+        console.warn('Pictures not saved', e);
+        await db.deleteImages(doc.id).catch(() => {});
+        toast('The pictures could not be saved (the phone may be short of space). The text is saved.', { ms: 6000 });
+      }
+    }
+  }
   await db.put('docs', doc);
   requestPersistence();
   return doc.id;
@@ -268,7 +290,7 @@ async function docMenu(d) {
     }
   } else if (choice === 'restart') {
     const full = await db.get('docs', d.id);
-    full.position = 0;
+    full.position = full.startAt || 0; // books start after the front matter
     full.finishedAt = null;
     await db.put('docs', full);
     route();
@@ -340,7 +362,7 @@ async function renderAdd(params) {
     status.textContent = `Opening ${file.name}…`;
     try {
       let r;
-      if (/\.epub$/i.test(file.name) || file.type === 'application/epub+zip') r = await importEpub(file);
+      if (/\.epub$/i.test(file.name) || file.type === 'application/epub+zip') r = await importEpub(file, { pictures: (await getSettings()).bookPictures !== false });
       else if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
         r = await importPdf(file, (p, n) => { status.textContent = `Reading page ${p} of ${n}…`; });
       } else r = { title: file.name.replace(/\.txt$/i, ''), text: await file.text(), source: file.name };
@@ -372,9 +394,10 @@ async function addGutenbergBook(book, btn) {
   if (existing) { navigate(`#/read/${existing.id}`); return; }
   btn.disabled = true; btn.textContent = 'Downloading…';
   try {
-    const file = await downloadBook(book.id, book.title);
+    const pictures = (await getSettings()).bookPictures !== false;
+    const file = await downloadBook(book.id, book.title, { pictures });
     btn.textContent = 'Opening…';
-    let r = file.name.endsWith('.epub') ? await importEpub(file) : { title: book.title, text: await file.text() };
+    let r = file.name.endsWith('.epub') ? await importEpub(file, { pictures }) : { title: book.title, text: await file.text() };
     const author = book.authors && book.authors[0] ? book.authors[0].split(',').reverse().join(' ').trim() : '';
     r = stripGutenberg({ ...r, title: author ? `${book.title} — ${author}` : book.title, source });
     const id = await saveDoc(r);
@@ -539,7 +562,7 @@ async function renderQuiz(docId, params) {
   function quick() {
     // More questions for longer stretches: 4 up to 1,500 words, 6 up to 5,000, then 8.
     const count = span > 5000 ? 8 : span > 1500 ? 6 : 4;
-    if (!quickQs) quickQs = span >= 60 ? buildQuiz(words.slice(from, to + 1), count) : [];
+    if (!quickQs) quickQs = span >= 60 ? buildQuiz(withoutFigures(words.slice(from, to + 1)), count) : [];
     const questions = quickQs;
     Object.assign(result, { mode: 'local', score: 0, total: questions.length, extra: {} });
     if (!questions.length) {
@@ -603,7 +626,7 @@ async function renderQuiz(docId, params) {
     const info = modelInfo(model);
     const { aiFormat: format, aiLevel: level } = opts;
     const usedFrom = Math.max(from, to - MAX_WORDS + 1);
-    const passage = words.slice(usedFrom, to + 1).join(' ');
+    const passage = withoutFigures(words.slice(usedFrom, to + 1)).join(' ');
     const area = h('div');
     body.append(smartOptions(), area);
     const fallback = (e) => {
@@ -767,7 +790,7 @@ async function renderQuiz(docId, params) {
       if (!st.answers.some((a) => (a || '').trim())) { toast('Type at least one answer first.'); return; }
       gradeBtn.disabled = true; gradeBtn.textContent = 'Claude is grading…';
       try {
-        st.graded = await gradeAnswers({ passage: words.slice(Math.max(from, to - MAX_WORDS + 1), to + 1).join(' '), title: doc.title, label, questions: st.questions, answers: st.answers, model: st.model });
+        st.graded = await gradeAnswers({ passage: withoutFigures(words.slice(Math.max(from, to - MAX_WORDS + 1), to + 1)).join(' '), title: doc.title, label, questions: st.questions, answers: st.answers, model: st.model });
         if (mode === 'ai' && gradeBtn.isConnected) showGrades(); // else it shows next time
       } catch (e) {
         gradeBtn.disabled = false; gradeBtn.textContent = 'Grade my answers';
@@ -929,6 +952,11 @@ async function renderSettings(params = new URLSearchParams()) {
     h('label', { class: 'setting' }, h('span', {}, 'Theme'), theme),
     h('p', { class: 'muted small' }, 'You can also change text size while reading: tap Aa at the top of the reading screen.'))));
 
+  page.append(group('pictures', 'Pictures in books', card(
+    check('Keep the pictures when adding an EPUB book (illustrations, maps, plates; tiny ornaments are left out)', 'bookPictures'),
+    check('RSVP: stop at each picture and show it full screen (tap to go on). Off: a short 🖼 marker and reading goes on', 'figurePause'),
+    h('p', { class: 'muted small' }, 'Guide mode and the paused page show pictures in place. An illustrated book can take 5–50 MB instead of about 1 MB. Pictures aren\'t included in backups; open the EPUB again to get them back. Free books from the Books tab come with pictures once the inbox code is updated (Settings → Safari inbox → Update the inbox code).'))));
+
   // Backup
   const last = await db.getKV('lastBackupAt', 0);
   const fileIn = h('input', { type: 'file', accept: '.json,application/json', class: 'file-input' });
@@ -944,7 +972,7 @@ async function renderSettings(params = new URLSearchParams()) {
     fileIn.value = '';
   });
   page.append(group('backup', 'Backup', h('section', { class: 'card' },
-    h('p', { class: 'small' }, 'iPhone can clear a web app\'s saved data if it is not used for a while. Save a backup to Files or iCloud Drive now and then.'),
+    h('p', { class: 'small' }, 'iPhone can clear a web app\'s saved data if it is not used for a while. Save a backup to Files or iCloud Drive now and then. Backups hold the text, your places and stats, but not pictures from books.'),
     h('p', { class: 'muted small' }, last ? `Last backup: ${new Date(last).toLocaleString()}` : 'No backup yet.'),
     h('div', { class: 'row wrap' },
       h('button', { class: 'btn primary', onclick: async () => {
@@ -1374,6 +1402,8 @@ function addPullToCheck(page) {
   registerServiceWorker();
   await handleIncoming();
   route();
+  // Clear pictures left from books deleted while the app was closing.
+  setTimeout(sweepImages, 15000);
   // Pick up articles shared from Safari, now and whenever the app comes back to the front.
   checkInbox();
   document.addEventListener('visibilitychange', () => {

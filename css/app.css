@@ -389,3 +389,32 @@ body:has(.resume-bar) { padding-bottom: calc(124px + env(safe-area-inset-bottom)
 .tap-flash.left { left: 16px; }
 .tap-flash.right { right: 16px; }
 .tap-flash.show { opacity: .9; transition: none; }
+
+/* ----- Pictures from EPUB books ----- */
+.fig-mark { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 28px; color: var(--muted); pointer-events: none; }
+.rsvp.is-fig .tick { visibility: hidden; }
+.guide-text p.fig-para { text-align: center; margin: 0.6em 0 1.2em; }
+.guide-text .fig { display: flex; flex-direction: column; align-items: center; width: 100%; box-sizing: border-box; padding: 4px; border-radius: 8px; cursor: zoom-in; }
+.guide-text .fig img { display: block; width: auto; max-width: 100%; height: auto; max-height: 55vh; object-fit: contain; border-radius: 4px; background: #fff; }
+.guide-text .fig.hl, .guide-text p.fig-para.has-hl .fig { background: none; box-shadow: 0 0 0 3px var(--accent); }
+.reader.mode-guide.playing .guide-text .fig:not(.hl) { opacity: 1; }
+.fig-cap { display: block; margin-top: 6px; font-size: .8em; line-height: 1.4; color: var(--muted); font-style: italic; }
+.fig-missing { display: block; padding: 14px; font-size: .8em; color: var(--muted); border: 1px dashed var(--muted); border-radius: 8px; }
+.fig-viewer { position: fixed; inset: 0; z-index: 60; background: #000; color: #eee; display: flex; flex-direction: column; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+.fig-viewer .fig-scroll { flex: 1; min-height: 0; overflow: auto; display: flex; align-items: center; justify-content: center; padding: 12px; -webkit-overflow-scrolling: touch; }
+.fig-viewer .fig-full { display: flex; flex-direction: column; align-items: center; max-width: 100%; max-height: 100%; }
+.fig-viewer .fig-full img { display: block; max-width: 100%; max-height: calc(100vh - 170px); object-fit: contain; background: #fff; }
+.fig-viewer .fig-cap { color: #ccc; font-size: 16px; text-align: center; max-width: 40em; padding: 0 8px; }
+.fig-viewer .fig-missing { color: #ccc; border-color: #666; font-size: 16px; max-width: 30em; }
+.fig-viewer.zoomed .fig-scroll { display: block; }
+.fig-viewer.zoomed .fig-full { max-width: none; max-height: none; display: inline-flex; }
+.fig-viewer.zoomed .fig-full img { max-width: none; max-height: none; width: auto !important; aspect-ratio: auto !important; }
+.fig-viewer .fig-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 16px; }
+.fig-viewer .fig-bar .muted { color: #999; }
+/* About this book */
+.about { display: grid; gap: 6px; margin: 4px 0 10px; }
+.about-row { display: grid; grid-template-columns: 7.5em 1fr; gap: 10px; font-size: 15px; }
+.about-k { color: var(--muted); }
+.about-v { white-space: pre-line; overflow-wrap: anywhere; }
+.about-desc { margin: 6px 0 10px; }
+.about-h { font-size: 15px; margin: 14px 0 6px; color: var(--muted); font-weight: 600; }

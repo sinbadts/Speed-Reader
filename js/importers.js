@@ -1,5 +1,5 @@
 // Turning outside content (web pages, EPUB, PDF) into clean text.
-import { cleanText, countWords } from './text.js';
+import { cleanText, countWords, figToken } from './text.js';
 import { readZip } from './zip.js';
 
 const BLOCK = new Set([
@@ -9,6 +9,17 @@ const BLOCK = new Set([
 ]);
 const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'IFRAME', 'BUTTON', 'SELECT', 'INPUT', 'TEXTAREA', 'HEAD']);
 
+// Printed page numbers some books carry to match the paper edition ("47", "[Pg 47]").
+// They would flash as stray words, so they are left out.
+const OPS = 'http://www.idpf.org/2007/ops';
+function isPageMarker(el) {
+  const type = el.getAttribute('epub:type') || (el.getAttributeNS ? el.getAttributeNS(OPS, 'type') : '') || '';
+  const marked = /\bpagebreak\b/.test(type) || /\bdoc-pagebreak\b/.test(el.getAttribute('role') || '')
+    || /(^|\s)(pagenum|pageno|page-?number|page-?num)(\s|$)/i.test(el.getAttribute('class') || '');
+  // A real page marker is a number or a few words at most; anything longer is kept.
+  return marked && countWords(el.textContent || '') <= 4;
+}
+
 // Convert a DOM subtree into text with paragraphs separated by blank lines.
 export function nodeToText(root) {
   const out = [];
@@ -16,7 +27,7 @@ export function nodeToText(root) {
     if (node.nodeType === 3) { out.push(node.nodeValue); return; }
     if (node.nodeType !== 1) return;
     const tag = node.tagName.toUpperCase();
-    if (SKIP.has(tag)) return;
+    if (SKIP.has(tag) || isPageMarker(node)) return;
     if (tag === 'BR') { out.push('\n\n'); return; }
     const block = BLOCK.has(tag);
     if (block) out.push('\n\n');
@@ -119,17 +130,20 @@ function takeMarks(marked) {
   return { text: cleanText(out), marks };
 }
 
-// Read the EPUB's table of contents (EPUB 3 nav, or EPUB 2 toc.ncx) as a flat list.
+// Read the EPUB's table of contents (EPUB 3 nav, or EPUB 2 toc.ncx) as a flat list, plus
+// where the book says its main text begins (EPUB 3 "bodymatter" landmark, or EPUB 2 guide).
 async function readToc(zip, opf, opfDir, manifest) {
+  const entries = [];
+  let bodyStart = null;
   try {
     const items = [...manifest.values()];
     const navItem = [...opf.getElementsByTagNameNS('*', 'item')].find((i) => /\bnav\b/.test(i.getAttribute('properties') || ''));
-    const entries = [];
     const add = (base, href, title, depth = 0) => {
       if (!href || !title) return;
       const [file, anchor] = href.split('#');
       entries.push({ file: resolvePath(base, file), anchor: anchor ? decodeURIComponent(anchor) : '', title: title.replace(/\s+/g, ' ').trim(), depth });
     };
+    const typeOf = (el) => el.getAttribute('epub:type') || el.getAttributeNS(OPS, 'type') || '';
     // How deeply an entry is nested (0 = chapter, 1 = section inside it, ...).
     const depthOf = (el, tag, stop) => {
       let d = 0;
@@ -140,8 +154,22 @@ async function readToc(zip, opf, opfDir, manifest) {
       const navPath = resolvePath(opfDir, navItem.getAttribute('href'));
       const navDir = navPath.includes('/') ? navPath.slice(0, navPath.lastIndexOf('/')) : '';
       const nav = parseXml(await zip.text(navPath), 'application/xhtml+xml');
-      const tocNav = nav && ([...nav.getElementsByTagName('nav')].find((el) => /toc/.test(el.getAttribute('epub:type') || el.getAttributeNS('http://www.idpf.org/2007/ops', 'type') || '')) || nav.getElementsByTagName('nav')[0]);
+      const navs = nav ? [...nav.getElementsByTagName('nav')] : [];
+      const tocNav = navs.find((el) => /toc/.test(typeOf(el))) || navs[0];
       if (tocNav) for (const a of tocNav.getElementsByTagName('a')) add(navDir, a.getAttribute('href'), a.textContent, Math.max(0, depthOf(a, 'ol', tocNav) - 1));
+      const marks = navs.find((el) => /landmarks/.test(typeOf(el)));
+      const body = marks && [...marks.getElementsByTagName('a')].find((a) => /\bbodymatter\b/.test(typeOf(a)));
+      if (body && body.getAttribute('href')) {
+        const [file, anchor] = body.getAttribute('href').split('#');
+        bodyStart = { file: resolvePath(navDir, file), anchor: anchor ? decodeURIComponent(anchor) : '' };
+      }
+    }
+    if (!bodyStart) {
+      const ref = [...opf.getElementsByTagNameNS('*', 'reference')].find((r) => /^(text|bodymatter|start)$/i.test(r.getAttribute('type') || ''));
+      if (ref && ref.getAttribute('href')) {
+        const [file, anchor] = ref.getAttribute('href').split('#');
+        bodyStart = { file: resolvePath(opfDir, file), anchor: anchor ? decodeURIComponent(anchor) : '' };
+      }
     }
     if (!entries.length) {
       const ncxItem = items.find((i) => /ncx/.test(i.type || '') || /\.ncx$/i.test(i.href || ''));
@@ -158,14 +186,123 @@ async function readToc(zip, opf, opfDir, manifest) {
         }
       }
     }
-    return entries;
   } catch (e) {
     console.warn('Table of contents not readable', e);
-    return [];
   }
+  return { entries, bodyStart };
 }
 
-export async function importEpub(file) {
+// ----- "About this book": the publisher's details stored in the EPUB -----
+const ROLES = {
+  aut: 'Author', trl: 'Translator', edt: 'Editor', ill: 'Illustrator', aui: 'Introduction', aft: 'Afterword',
+  ann: 'Notes', com: 'Compiler', ctb: 'Contributor', nrt: 'Narrator', pbl: 'Publisher', bkp: 'Producer',
+  trc: 'Transcriber', mrk: 'Markup', cov: 'Cover', art: 'Artist', pht: 'Photographer', red: 'Redactor',
+  wpr: 'Preface', cmm: 'Commentary', adp: 'Adapter', prf: 'Performer', aqt: 'Quotations', dsr: 'Designer',
+};
+function readMeta(opf) {
+  const md = opf.getElementsByTagNameNS('*', 'metadata')[0];
+  if (!md) return null;
+  const OPF = 'http://www.idpf.org/2007/opf';
+  const all = (name) => [...md.getElementsByTagNameNS('*', name)];
+  const txt = (el) => (el.textContent || '').replace(/\s+/g, ' ').trim();
+  // EPUB 3 keeps extra details in <meta refines="#id" property="role">trl</meta>.
+  const refines = new Map();
+  for (const m of all('meta')) {
+    const r = m.getAttribute('refines');
+    if (!r) continue;
+    const id = r.replace(/^#/, '');
+    if (!refines.has(id)) refines.set(id, []);
+    refines.get(id).push({ prop: m.getAttribute('property') || '', value: txt(m), scheme: m.getAttribute('scheme') || '' });
+  }
+  const refined = (el, prop) => (refines.get(el.getAttribute('id') || '') || []).filter((r) => r.prop === prop).map((r) => r.value);
+  const people = [];
+  for (const [tag, fallback] of [['creator', 'Author'], ['contributor', 'Contributor']]) {
+    for (const el of all(tag)) {
+      const name = txt(el);
+      if (!name) continue;
+      const codes = [el.getAttributeNS(OPF, 'role') || el.getAttribute('opf:role') || '', ...refined(el, 'role')].filter(Boolean);
+      const roles = [...new Set(codes.map((c) => ROLES[c.toLowerCase()] || c))];
+      people.push({ name, role: roles.join(', ') || fallback });
+    }
+  }
+  const dates = all('date').map((el) => ({ date: txt(el), event: el.getAttributeNS(OPF, 'event') || el.getAttribute('opf:event') || '' })).filter((d) => d.date);
+  const propMeta = (re) => all('meta').filter((m) => !m.getAttribute('refines') && re.test(m.getAttribute('property') || m.getAttribute('name') || '')).map((m) => txt(m) || m.getAttribute('content') || '').filter(Boolean);
+  const modified = propMeta(/^dcterms:modified$/)[0] || '';
+  const edition = propMeta(/bookEdition|(^|:)edition$/i)[0] || '';
+  // Descriptions are sometimes HTML; keep the words only.
+  let description = all('description').map(txt).filter(Boolean)[0] || '';
+  if (/[<&]/.test(description)) description = (new DOMParser().parseFromString(description, 'text/html').body.textContent || '').replace(/\s+/g, ' ').trim();
+  const meta = {
+    titles: all('title').map(txt).filter(Boolean).slice(0, 4),
+    people: people.slice(0, 20),
+    publisher: all('publisher').map(txt).filter(Boolean).join('; '),
+    dates: dates.slice(0, 4),
+    modified,
+    edition,
+    language: all('language').map(txt).filter(Boolean).slice(0, 3),
+    identifiers: all('identifier').map(txt).filter(Boolean).slice(0, 4),
+    source: all('source').map(txt).filter(Boolean).slice(0, 2).join('; '),
+    rights: all('rights').map(txt).filter(Boolean).join(' ').slice(0, 600),
+    subjects: all('subject').map(txt).filter(Boolean).slice(0, 12),
+    description: description.slice(0, 2000),
+    series: propMeta(/belongs-to-collection|calibre:series$/)[0] || '',
+  };
+  return meta;
+}
+
+// ----- pictures -----
+const MIN_PICTURE = 100; // px: smaller images (ornaments, dividers, drop capitals) are left out
+const XLINK = 'http://www.w3.org/1999/xlink';
+const IMAGE_TYPES = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', svg: 'image/svg+xml', webp: 'image/webp' };
+
+function imageSize(blob) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    const done = (v) => { clearTimeout(t); URL.revokeObjectURL(url); resolve(v); };
+    const t = setTimeout(() => done(null), 8000);
+    img.onload = () => done({ w: img.naturalWidth, h: img.naturalHeight, img });
+    img.onerror = () => done(null);
+    img.src = url;
+  });
+}
+
+// Very large photos are shrunk (longest side 1800 px) so a book doesn't fill the phone.
+async function shrink(img, w, h) {
+  const k = 1800 / Math.max(w, h);
+  const cw = Math.round(w * k), ch = Math.round(h * k);
+  const canvas = document.createElement('canvas');
+  canvas.width = cw; canvas.height = ch;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, cw, ch);
+  ctx.drawImage(img, 0, 0, cw, ch);
+  const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.85));
+  return blob ? { data: await blob.arrayBuffer(), type: 'image/jpeg', w: cw, h: ch } : null;
+}
+
+// The element around a picture that holds it and its caption (<figure>, or a Gutenberg-style
+// <div class="figcenter">), if there is one.
+function figureBox(host, body) {
+  let el = host.parentElement;
+  for (let up = 0; el && el !== body && up < 3; up++, el = el.parentElement) {
+    const name = (el.localName || '').toLowerCase();
+    if (name === 'figure') return el;
+    if (/^(section|article|body|main|chapter)$/.test(name)) return null;
+    if (/fig|illus|image|img|picture|plate|caption|photo|frontis/i.test(el.getAttribute('class') || '')) return el;
+  }
+  return null;
+}
+const captionText = (el) => cleanText(nodeToText(el)).replace(/\s*\n\n\s*/g, ' — ').trim();
+const USELESS_ALT = /^(image|img|illustration|picture|figure|cover|cover image|photo|graphic|decoration|ornament|\S+\.(jpe?g|png|gif|svg|webp))$/i;
+
+// Headings and file names that mark front matter (title page, copyright, contents…). The
+// author's own preface, foreword and introduction count as the book and are not skipped.
+const FRONT_TITLE = /^(the\s+)?(cover( image| page)?|title( page)?|half[- ]?title( page)?|copyright( page)?|imprint|colophon|dedication|epigraph|frontispiece|contents|table of contents|toc|list of (illustrations|plates|figures|maps|tables)|illustrations|transcriber['’]?s? notes?|editor['’]?s? notes?|publisher['’]?s? notes?|translator['’]?s? notes?|a note on the (text|translation)|note on the (text|translation)|about (this|the) (e-?book|edition|book)|also by .*|by the same author|books by .*|praise for .*|the full project gutenberg license.*|.*project gutenberg.*)$/i;
+const FRONT_TYPE = /\b(cover|titlepage|halftitlepage|copyright-page|imprint|colophon|dedication|epigraph|toc|loi|lot|frontmatter|seriespage|other-credits|contributors)\b/;
+const FRONT_FILE = /(^|[\/_-])(cover|title|titlepage|halftitle|copyright|imprint|colophon|dedication|epigraph|toc|contents|frontmatter|front|wrap0000)[^\/]*\.x?html?$/i;
+
+export async function importEpub(file, { pictures = true } = {}) {
   const zip = await readZip(await file.arrayBuffer());
   const container = parseXml(await zip.text('META-INF/container.xml'));
   const opfPath = container?.querySelector('rootfile')?.getAttribute('full-path');
@@ -176,9 +313,13 @@ export async function importEpub(file) {
 
   const title = opf.getElementsByTagNameNS('*', 'title')[0]?.textContent?.trim() || file.name.replace(/\.epub$/i, '');
   const author = opf.getElementsByTagNameNS('*', 'creator')[0]?.textContent?.trim() || '';
+  let meta = null;
+  try { meta = readMeta(opf); } catch (e) { console.warn('Book details not readable', e); }
   const manifest = new Map();
+  const typeByPath = new Map();
   for (const item of opf.getElementsByTagNameNS('*', 'item')) {
     manifest.set(item.getAttribute('id'), { href: item.getAttribute('href'), type: item.getAttribute('media-type') });
+    if (item.getAttribute('href')) typeByPath.set(resolvePath(opfDir, item.getAttribute('href')), item.getAttribute('media-type') || '');
   }
   // Font obfuscation is harmless; any other encryption means DRM.
   const enc = zip.names.includes('META-INF/encryption.xml') ? await zip.text('META-INF/encryption.xml') : '';
@@ -188,16 +329,70 @@ export async function importEpub(file) {
     if (algos.length && !fontOnly) throw new Error('This EPUB is copy-protected (DRM), so it cannot be opened.');
   }
 
-  const toc = await readToc(zip, opf, opfDir, manifest);
-  const tocByFile = new Map();
-  toc.forEach((t, k) => {
-    if (!tocByFile.has(t.file)) tocByFile.set(t.file, []);
-    tocByFile.get(t.file).push({ ...t, k });
+  const { entries: toc, bodyStart } = await readToc(zip, opf, opfDir, manifest);
+  // Places to find word positions for: each table-of-contents entry, then the main-text start.
+  const spots = bodyStart ? [...toc, { ...bodyStart, start: true }] : toc;
+  const spotsByFile = new Map();
+  spots.forEach((t, k) => {
+    if (!spotsByFile.has(t.file)) spotsByFile.set(t.file, []);
+    spotsByFile.get(t.file).push({ ...t, k });
   });
-  const tocIndex = new Array(toc.length).fill(-1);
+  const spotIndex = new Array(spots.length).fill(-1);
+
+  // Pictures: each image file is stored once (images), and each place it appears is a figure.
+  const images = [];
+  const figures = [];
+  const imageByPath = new Map();
+  async function loadImage(path) {
+    if (imageByPath.has(path)) return imageByPath.get(path);
+    let info = null;
+    try {
+      const bytes = await zip.bytes(path);
+      const type = typeByPath.get(path) || IMAGE_TYPES[(path.split('.').pop() || '').toLowerCase()] || '';
+      if (bytes && /^image\//.test(type)) {
+        const size = await imageSize(new Blob([bytes], { type }));
+        if (size && size.w >= MIN_PICTURE && size.h >= MIN_PICTURE) {
+          let img = { data: bytes.slice().buffer, type, w: size.w, h: size.h };
+          if (bytes.length > 600000 && Math.max(size.w, size.h) > 1800 && /jpeg|png|webp/.test(type)) img = (await shrink(size.img, size.w, size.h)) || img;
+          images.push(img);
+          info = { n: images.length - 1, w: img.w, h: img.h };
+        }
+      }
+    } catch (e) { console.warn('Picture not readable', path, e); }
+    imageByPath.set(path, info);
+    return info;
+  }
+  // Swap each picture in the page for a placeholder paragraph, and take its caption with it.
+  async function takePictures(doc, body, fileDir) {
+    const found = [...body.getElementsByTagName('img'), ...body.getElementsByTagNameNS('*', 'image')];
+    for (const el of found) {
+      if (!el.parentNode) continue;
+      const isSvgImage = (el.localName || '').toLowerCase() === 'image';
+      const src = isSvgImage ? (el.getAttributeNS(XLINK, 'href') || el.getAttribute('href') || el.getAttribute('xlink:href')) : el.getAttribute('src');
+      if (!src || /^[a-z]+:/i.test(src)) continue; // pictures on the web or inline data aren't fetched
+      const info = await loadImage(resolvePath(fileDir, src));
+      if (!info) continue;
+      let host = el;
+      if (isSvgImage) { for (let p = el.parentNode; p && p !== body; p = p.parentNode) if ((p.localName || '').toLowerCase() === 'svg') host = p; }
+      const box = figureBox(host, body);
+      let caption = '';
+      const capEl = box && (box.getElementsByTagName('figcaption')[0] || [...box.getElementsByTagName('*')].find((x) => /caption/i.test(x.getAttribute('class') || '')));
+      if (capEl) {
+        const t = captionText(capEl);
+        if (t && countWords(t) <= 120) { caption = t; capEl.remove(); } // longer is text, not a caption
+      }
+      let alt = (el.getAttribute('alt') || (isSvgImage ? '' : el.getAttribute('title')) || '').replace(/\s+/g, ' ').trim();
+      if (USELESS_ALT.test(alt) || alt === caption) alt = '';
+      figures.push({ img: info.n, w: info.w, h: info.h, caption: caption.slice(0, 800), alt: alt.slice(0, 400) });
+      const holder = doc.createElementNS(body.namespaceURI || 'http://www.w3.org/1999/xhtml', 'div');
+      holder.textContent = figToken(figures.length - 1);
+      host.parentNode.replaceChild(holder, host);
+    }
+  }
 
   const paragraphs = [];
   const chapters = [];
+  const parts = []; // one per file: where it starts and whether it is front matter
   let wordCount = 0;
   let n = 0;
   for (const ref of opf.getElementsByTagNameNS('*', 'itemref')) {
@@ -208,33 +403,69 @@ export async function importEpub(file) {
     const doc = parseXml(raw, 'application/xhtml+xml') || new DOMParser().parseFromString(raw, 'text/html');
     const body = doc.body || doc.getElementsByTagName('body')[0] || doc.documentElement;
     const filePath = resolvePath(opfDir, item.href);
+    const fileDir = filePath.includes('/') ? filePath.slice(0, filePath.lastIndexOf('/')) : '';
     // Mark where each table-of-contents entry points, so we can find its word position.
-    for (const t of tocByFile.get(filePath) || []) {
+    for (const t of spotsByFile.get(filePath) || []) {
       const el = t.anchor ? (doc.getElementById(t.anchor) || doc.querySelector(`[name="${CSS.escape(t.anchor)}"]`)) : null;
       const mark = doc.createTextNode(` ${MARK}${t.k}${MARK} `);
       if (el && el.parentNode) el.parentNode.insertBefore(mark, el);
       else body.insertBefore(mark, body.firstChild);
     }
+    // Front matter? Judged before the pictures come out (a cover page is only a picture).
+    const heading = body.querySelector('h1, h2, h3')?.textContent?.replace(/\s+/g, ' ').trim();
+    const typed = [body, ...body.querySelectorAll('section, div')].slice(0, 4).map((el) => el.getAttribute('epub:type') || el.getAttributeNS(OPS, 'type') || '').join(' ');
+    const front = FRONT_TYPE.test(typed) || (!/\bbodymatter\b/.test(typed) && (FRONT_FILE.test(filePath) || (heading && FRONT_TITLE.test(heading))));
+    if (pictures) await takePictures(doc, body, fileDir);
     const marked = cleanText(nodeToText(body));
     const { text, marks } = takeMarks(marked);
-    for (const [k, at] of marks) tocIndex[k] = wordCount + at;
+    for (const [k, at] of marks) spotIndex[k] = wordCount + at;
     const words = countWords(text);
     if (!words) continue;
     n++;
-    const heading = body.querySelector('h1, h2, h3')?.textContent?.trim();
     chapters.push({ title: (heading || `Section ${n}`).slice(0, 80), wordIndex: wordCount });
+    parts.push({ start: wordCount, end: wordCount + words, front });
     paragraphs.push(text);
     wordCount += words;
   }
   if (!wordCount) throw new Error('No readable text found in this EPUB.');
   // Prefer the book's own table of contents; fall back to one entry per file.
   const fromToc = toc
-    .map((t, k) => ({ title: t.title.slice(0, 80), wordIndex: tocIndex[k], k, depth: Math.min(t.depth || 0, 3) }))
+    .map((t, k) => ({ title: t.title.slice(0, 80), wordIndex: spotIndex[k], k, depth: Math.min(t.depth || 0, 3) }))
     .filter((c) => c.wordIndex >= 0 && c.wordIndex < wordCount)
     .sort((a, b) => a.wordIndex - b.wordIndex || a.k - b.k)
     .filter((c, i, arr) => i === 0 || c.wordIndex !== arr[i - 1].wordIndex) // same spot: keep the first
     .map(({ title: t, wordIndex, depth }) => (depth ? { title: t, wordIndex, depth } : { title: t, wordIndex }));
-  return { title: author ? `${title} — ${author}` : title, text: paragraphs.join('\n\n'), chapters: fromToc.length > 1 ? fromToc : chapters, source: file.name };
+  let finalChapters = fromToc.length > 1 ? fromToc : chapters;
+
+  // Where reading starts: the first real chapter, skipping title page, copyright, contents and
+  // similar. Never further in than 30% of the book (a safety net for odd files).
+  const limit = wordCount * 0.3;
+  let startAt = 0;
+  const landmark = bodyStart ? spotIndex[spots.length - 1] : -1;
+  if (landmark > 0 && landmark < limit) startAt = landmark;
+  else {
+    let s = 0;
+    for (const p of parts) { if (p.front) s = p.end; else break; }
+    const sameAsBook = (t) => t.toLowerCase().replace(/\W+/g, '') === title.toLowerCase().replace(/\W+/g, '');
+    const firstReal = fromToc.length > 1 ? fromToc.find((c) => !c.depth && !FRONT_TITLE.test(c.title) && !sameAsBook(c.title)) : null;
+    const t = firstReal ? firstReal.wordIndex : 0;
+    startAt = Math.max(s, t);
+    if (startAt >= limit) startAt = s < limit ? s : 0;
+  }
+  if (startAt >= wordCount) startAt = 0;
+  // Keep the front matter one tap away in Contents.
+  if (startAt > 0 && finalChapters.length && finalChapters[0].wordIndex > 0) finalChapters = [{ title: 'Front matter', wordIndex: 0 }, ...finalChapters];
+
+  return {
+    title: author ? `${title} — ${author}` : title,
+    text: paragraphs.join('\n\n'),
+    chapters: finalChapters,
+    source: file.name,
+    startAt,
+    meta,
+    figures,
+    images,
+  };
 }
 
 // ---------- PDF ----------
@@ -331,5 +562,7 @@ export function stripGutenberg(doc) {
     }
     return c.wordIndex < keptWords;
   });
-  return { ...doc, text: cleanText(text.slice(from, to)), chapters: chapters.length ? chapters : null };
+  let startAt = (doc.startAt || 0) - cutWords;
+  if (startAt < 0 || startAt >= keptWords) startAt = 0;
+  return { ...doc, text: cleanText(text.slice(from, to)), chapters: chapters.length ? chapters : null, startAt };
 }

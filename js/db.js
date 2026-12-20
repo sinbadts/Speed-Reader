@@ -4,9 +4,11 @@
 //   sessions – reading sessions {id, docId, start, end, words, activeMs, wpmSetting, mode}
 //   quizzes  – comprehension results {id, docId, at, score, total, selfRating, recall}
 //   kv       – settings and small values {key, value}
+//   images   – pictures from EPUB books {key: `${docId}/${n}`, docId, type, w, h, data: ArrayBuffer}
+//              (version 2; left out of backups because they can be large)
 
 const DB_NAME = 'speed-reader';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 let dbPromise;
 
 function open() {
@@ -22,6 +24,7 @@ function open() {
       }
       if (!db.objectStoreNames.contains('quizzes')) db.createObjectStore('quizzes', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv', { keyPath: 'key' });
+      if (!db.objectStoreNames.contains('images')) db.createObjectStore('images', { keyPath: 'key' });
     };
     req.onsuccess = () => {
       const db = req.result;
@@ -77,6 +80,10 @@ export const db = {
     return row ? row.value : fallback;
   },
   async setKV(key, value) { return db.put('kv', { key, value }); },
+  // Pictures of one doc: keys look like "docId/3".
+  imageKeys: (docId) => run('images', 'readonly', (s) => s.getAllKeys(IDBKeyRange.bound(`${docId}/`, `${docId}/\uffff`))),
+  allImageKeys: () => run('images', 'readonly', (s) => s.getAllKeys()),
+  deleteImages: (docId) => run('images', 'readwrite', (s) => s.delete(IDBKeyRange.bound(`${docId}/`, `${docId}/\uffff`))),
   // Doc summaries without loading the whole text into the UI layer (IDB still reads it).
   async listDocs() {
     const docs = await db.all('docs');
@@ -85,6 +92,21 @@ export const db = {
       .sort((a, b) => (b.lastReadAt || b.addedAt) - (a.lastReadAt || a.addedAt));
   },
 };
+
+// Remove pictures whose book is no longer in the library (deleted, and the Undo time has passed).
+export async function sweepImages() {
+  try {
+    const keys = await db.allImageKeys();
+    if (!keys.length) return 0;
+    const ids = new Set((await db.listDocs()).map((d) => d.id));
+    const gone = new Set(keys.map((k) => String(k).split('/')[0]).filter((id) => !ids.has(id)));
+    for (const id of gone) await db.deleteImages(id);
+    return gone.size;
+  } catch (e) {
+    console.warn('Picture cleanup failed', e);
+    return 0;
+  }
+}
 
 export function uid() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
