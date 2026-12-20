@@ -1,7 +1,7 @@
 # Deploys the inbox code (worker/inbox-worker.js) to Cloudflare after every merge
 # that changes it, so it never has to be pasted into Cloudflare by hand.
 # It only replaces the code; the INBOX storage, secrets and variables set in the
-# Cloudflare dashboard are carried over (see .github/scripts/deploy-worker.sh).
+# Cloudflare dashboard are carried over (see .github/scripts/deploy-worker.mjs).
 #
 # Needs two repository secrets (Settings → Secrets and variables → Actions):
 #   CLOUDFLARE_API_TOKEN   a token with only "Workers Scripts: Edit"
@@ -15,7 +15,7 @@ on:
     paths:
       - worker/inbox-worker.js
       - .github/workflows/deploy-worker.yml
-      - .github/scripts/deploy-worker.sh
+      - .github/scripts/deploy-worker.mjs
   workflow_dispatch:
 
 permissions:
@@ -42,4 +42,4 @@ jobs:
             echo "::warning::The CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets aren't set yet, so the inbox was not updated."
             exit 0
           fi
-          .github/scripts/deploy-worker.sh
+          node .github/scripts/deploy-worker.mjs
