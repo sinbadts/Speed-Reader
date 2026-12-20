@@ -362,16 +362,14 @@ export async function renderReader(root, docId, mode, navigate) {
   const controls = h('footer', { class: 'reader-bottom' },
     endDelete,
     progress,
-    hasChapters
-      ? h('div', { class: 'chapter-nav' },
-        h('button', { class: 'ctl tiny', onclick: () => chapterStep(-1), 'aria-label': 'Previous chapter' }, '⏮'),
-        progressLabel,
-        h('button', { class: 'ctl tiny', onclick: () => chapterStep(1), 'aria-label': 'Next chapter' }, '⏭'))
-      : progressLabel,
-    h('div', { class: 'row controls' },
+    progressLabel,
+    // Chapters on the outside, pages next to play (Dan's choice, 2026-12-20).
+    h('div', { class: `row controls${hasChapters ? ' with-chapters' : ''}` },
+      hasChapters ? h('button', { class: 'ctl', onclick: () => chapterStep(-1), 'aria-label': 'Start of chapter, then previous chapter' }, '⏮') : '',
       h('button', { class: 'ctl', onclick: () => pageJump(-1), 'aria-label': 'Back one page' }, '«'),
       playBtn,
-      h('button', { class: 'ctl', onclick: () => pageJump(1), 'aria-label': 'Forward one page' }, '»')),
+      h('button', { class: 'ctl', onclick: () => pageJump(1), 'aria-label': 'Forward one page' }, '»'),
+      hasChapters ? h('button', { class: 'ctl', onclick: () => chapterStep(1), 'aria-label': 'Next chapter' }, '⏭') : ''),
     h('div', { class: 'row speed' },
       h('div', { class: 'speed-group' },
         h('button', { class: 'ctl small', onclick: () => changeWpm(-25), 'aria-label': 'Slower' }, '−'),

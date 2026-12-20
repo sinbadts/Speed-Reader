@@ -141,6 +141,7 @@ body.reading { padding-bottom: 0; }
 .progress { width: 100%; accent-color: var(--accent); }
 .progress-label { font-size: 13px; color: var(--muted); text-align: center; margin: 2px 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .controls { justify-content: center; gap: 14px; }
+.controls.with-chapters { gap: 10px; }
 .speed { justify-content: center; gap: 6px 8px; flex-wrap: wrap; margin-top: 8px; }
 .speed select { background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; min-height: 36px; }
 .ctl {
