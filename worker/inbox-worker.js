@@ -25,6 +25,7 @@
 //   GET    /books/search?q=&topic=&page=  search Project Gutenberg (via gutendex.com)
 //   GET    /books/get/ID[?images=1]  download one Gutenberg book (EPUB, or text); images=1 prefers the illustrated EPUB
 //   GET    /books/catalog            the whole Gutenberg catalog (CSV, about 14 MB), for instant search on the phone
+//   GET    /scans/search?q=&rows=    search the Internet Archive for page scans (only if the phone can't reach it directly)
 //   POST   /ai/messages              Smart questions: passes a request on to Claude (needs the ANTHROPIC_API_KEY secret)
 //
 // Smart questions (optional): add your Claude API key as a *secret* on this worker
@@ -39,7 +40,7 @@
 //     add a plain variable AI_DAILY_LIMIT, e.g. 100.
 //   - answers capped at 8,000 tokens, and each request at about 600,000 characters.
 
-const VERSION = 6; // 2 = free-book search and download; 3 = catalog download; 4 = Smart questions; 5 = send-only key + AI limits; 6 = books with pictures
+const VERSION = 7; // 2 = free-book search and download; 3 = catalog download; 4 = Smart questions; 5 = send-only key + AI limits; 6 = books with pictures; 7 = page-scan search relay
 const AI_MODELS = ['claude-haiku-5-5', 'claude-sonnet-5-5'];
 const AI_DAILY_LIMIT = 60;
 const AI_MAX_TOKENS = 8000;
@@ -229,6 +230,27 @@ export default {
         status: res.status,
         headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...CORS },
       });
+    }
+
+    // ----- Page scans (Internet Archive search). Needs the private key, and only ever
+    // asks archive.org's search with fixed fields, so it can't be used to fetch anything else.
+    if (path === '/scans/search' && request.method === 'GET') {
+      const auth = await checkToken(bearer(request), env);
+      if (!auth.ok) return json({ error: auth.reason }, 401);
+      const q = (url.searchParams.get('q') || '').slice(0, 400);
+      if (!q) return json({ error: 'missing q' }, 400);
+      const rows = Math.max(1, Math.min(60, parseInt(url.searchParams.get('rows') || '40', 10) || 40));
+      const api = new URL('https://archive.org/advancedsearch.php');
+      api.searchParams.set('q', q);
+      for (const f of ['identifier', 'title', 'creator', 'date', 'year', 'publisher', 'downloads', 'avg_rating', 'num_reviews', 'imagecount', 'language', 'volume']) api.searchParams.append('fl[]', f);
+      api.searchParams.append('sort[]', 'downloads desc');
+      api.searchParams.set('rows', String(rows));
+      api.searchParams.set('page', '1');
+      api.searchParams.set('output', 'json');
+      const res = await fetch(api, { headers: { 'User-Agent': 'SpeedReaderPersonal/1.0 (one person reading on their phone)' }, cf: { cacheTtl: 3600, cacheEverything: true } });
+      if (!res.ok) return json({ error: `The Internet Archive answered with error ${res.status}` }, 502);
+      const data = await res.json();
+      return json({ response: { numFound: data.response?.numFound || 0, docs: data.response?.docs || [] } });
     }
 
     // ----- Free books (Project Gutenberg). Requires the same private key, so this
