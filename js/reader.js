@@ -211,13 +211,16 @@ export async function renderReader(root, docId, mode, navigate) {
   // ----- layout -----
   // Control icons drawn in the app (not emoji), so every button has the same look on iPhone.
   const ICONS = {
-    chapBack: '<path d="M6 5v14" stroke-width="2.4" stroke-linecap="round"/><path d="M19 6l-7 6 7 6zM12.5 6l-7 6 7 6z" fill="currentColor" stroke="none"/>',
-    chapFwd: '<path d="M18 5v14" stroke-width="2.4" stroke-linecap="round"/><path d="M5 6l7 6-7 6zM11.5 6l7 6-7 6z" fill="currentColor" stroke="none"/>',
-    pageBack: '<path d="M12 6l-6 6 6 6M19 6l-6 6 6 6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
-    pageFwd: '<path d="M5 6l6 6-6 6M12 6l6 6-6 6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
+    chapBack: '<path d="M5 5v14" stroke-width="2.6" stroke-linecap="round"/><path d="M20 6.5v11l-6.5-5.5zM13 6.5v11L6.5 12z" stroke-width="2" stroke-linejoin="round"/>',
+    chapFwd: '<path d="M19 5v14" stroke-width="2.6" stroke-linecap="round"/><path d="M4 6.5v11l6.5-5.5zM11 6.5v11l6.5-5.5z" stroke-width="2" stroke-linejoin="round"/>',
+    pageBack: '<path d="M22 6v12l-8-6zM13 6v12L5 12z" stroke-width="2" stroke-linejoin="round"/>',
+    pageFwd: '<path d="M2 6v12l8-6zM11 6v12l8-6z" stroke-width="2" stroke-linejoin="round"/>',
+    play: '<path d="M7 4.5v15l12.5-7.5z" fill="currentColor" stroke-width="2" stroke-linejoin="round"/>',
+    pause: '<rect x="6" y="4.5" width="4" height="15" rx="1.2" fill="currentColor" stroke="none"/><rect x="14" y="4.5" width="4" height="15" rx="1.2" fill="currentColor" stroke="none"/>',
   };
-  const icon = (k) => h('span', { class: 'ctl-icon', 'aria-hidden': 'true', html: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor">${ICONS[k]}</svg>` });
-  const playBtn = h('button', { class: 'ctl play', 'aria-label': 'Play' }, '▶');
+  const iconSvg = (k, size = 26) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor">${ICONS[k]}</svg>`;
+  const icon = (k, size) => h('span', { class: 'ctl-icon', 'aria-hidden': 'true', html: iconSvg(k, size) });
+  const playBtn = h('button', { class: 'ctl play', 'aria-label': 'Play' }, icon('play', 30));
   const progress = h('input', { type: 'range', min: 0, max: words.length - 1, value: doc.position || 0, class: 'progress', 'aria-label': 'Position' });
   const progressLabel = h('div', { class: 'progress-label' });
   const wpmLabel = h('span', { class: 'wpm-value' });
@@ -373,11 +376,12 @@ export async function renderReader(root, docId, mode, navigate) {
     progressLabel,
     // Chapters on the outside, pages next to play (Dan's choice, 2026-12-20).
     h('div', { class: `row controls${hasChapters ? ' with-chapters' : ''}` },
-      hasChapters ? h('button', { class: 'ctl', onclick: () => chapterStep(-1), 'aria-label': 'Start of chapter, then previous chapter' }, icon('chapBack')) : '',
-      h('button', { class: 'ctl', onclick: () => pageJump(-1), 'aria-label': 'Back one page' }, icon('pageBack')),
-      playBtn,
-      h('button', { class: 'ctl', onclick: () => pageJump(1), 'aria-label': 'Forward one page' }, icon('pageFwd')),
-      hasChapters ? h('button', { class: 'ctl', onclick: () => chapterStep(1), 'aria-label': 'Next chapter' }, icon('chapFwd')) : ''),
+      hasChapters ? h('button', { class: 'ctl', onclick: () => chapterStep(-1), 'aria-label': 'Start of chapter, then previous chapter' }, icon('chapBack', 28)) : '',
+      h('div', { class: 'transport' },
+        h('button', { class: 'ctl flat', onclick: () => pageJump(-1), 'aria-label': 'Back one page' }, icon('pageBack', 30)),
+        playBtn,
+        h('button', { class: 'ctl flat', onclick: () => pageJump(1), 'aria-label': 'Forward one page' }, icon('pageFwd', 30))),
+      hasChapters ? h('button', { class: 'ctl', onclick: () => chapterStep(1), 'aria-label': 'Next chapter' }, icon('chapFwd', 28)) : ''),
     h('div', { class: 'row speed' },
       h('div', { class: 'speed-group' },
         h('button', { class: 'ctl small', onclick: () => changeWpm(-25), 'aria-label': 'Slower' }, '−'),
@@ -937,7 +941,7 @@ export async function renderReader(root, docId, mode, navigate) {
         lastShown = g.start;
       },
       onStateChange: (playing) => {
-        playBtn.textContent = playing ? '❚❚' : '▶';
+        playBtn.replaceChildren(icon(playing ? 'pause' : 'play', 30));
         playBtn.setAttribute('aria-label', playing ? 'Pause' : 'Play');
         wrap.classList.toggle('playing', playing);
         if (!playing) setTimeout(resyncScroller, 400);

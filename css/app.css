@@ -436,3 +436,7 @@ body:has(.resume-bar) { padding-bottom: calc(124px + env(safe-area-inset-bottom)
 .scan-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .scan-loading { position: absolute; top: 40%; left: 0; right: 0; text-align: center; color: #555; }
 .ctl-icon { display: inline-flex; line-height: 0; }
+/* Controls: chapter circles outside, page back / play / page forward in one pill (Dan's reference, 2026-12-20). */
+.transport { display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); }
+.ctl.flat { border: 0; background: transparent; width: 58px; }
+.controls.with-chapters .ctl:not(.play):not(.flat) { width: 50px; height: 50px; }
