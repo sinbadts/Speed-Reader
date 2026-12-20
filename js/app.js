@@ -893,7 +893,7 @@ async function renderSettings(params = new URLSearchParams()) {
     h('p', { class: 'muted small' }, 'Auto fills each flash with as many words as fit this width at your text size, so short words like "a" and "to" ride along instead of flashing alone. Names and numbers still stay whole.'),
     num('Words highlighted (Guide)', 'guideChunk', 1, 8, 1),
     num('Skip buttons jump by', 'skipWords', 5, 50, 5, ' words'),
-    check('RSVP tap zones while playing: upper left goes back about 10 seconds, upper right ahead about 5, anywhere else pauses', 'tapZones'),
+    check('RSVP tap zones while playing: upper left goes back about 5 seconds, upper right ahead about 5 (quick taps add up: 3 taps ≈ 15 seconds), anywhere else pauses', 'tapZones'),
     (() => {
       const sel = h('select', { class: 'input' }, h('option', { value: 'length' }, 'By length'), h('option', { value: 'word' }, 'Per word'));
       sel.value = s.pacing || 'length';

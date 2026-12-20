@@ -139,7 +139,34 @@ export async function renderReader(root, docId, mode, navigate) {
     // 1–2 digits get about half the extra time; 8 or more digits get twice the extra time.
     return 1 + ((settings.numberLingerPct ?? 50) / 100) * Math.min(2, 0.4 + d / 5);
   }
-  const lingerFor = (g) => (figIndex(words[g.start]) >= 0 ? figureHold() : Math.max(nameLinger(g), numberLinger(g)));
+  // RSVP: a word joined by hyphens or dashes that is wider than the line ("well-to-do-looking",
+  // "said—and then") is shown in pieces split after a dash, like a long name, instead of
+  // shrinking. It gets the same extra time as a new name (Dan's idea).
+  const dashCache = new Map();
+  function dashPieces(i) {
+    if (mode !== 'rsvp' || wordBox.clientWidth <= 0) return null;
+    const w = words[i];
+    if (!/[^-–—\/][-–—\/]+[^-–—\/]/.test(w)) return null;
+    const key = `${i}|${pieceKey()}`;
+    if (dashCache.has(key)) return dashCache.get(key);
+    const limit = wordBox.clientWidth - 8;
+    measureCtx.font = fontAt(rsvpSize);
+    const wd = (t) => measureCtx.measureText(t).width;
+    let out = null;
+    if (wd(w) > limit) {
+      const parts = w.match(/[^-–—\/]+[-–—\/]*|[-–—\/]+/g) || [w];
+      const ps = [];
+      for (const p of parts) {
+        if (ps.length && wd(ps[ps.length - 1] + p) <= limit) ps[ps.length - 1] += p;
+        else ps.push(p);
+      }
+      if (ps.length > 1) out = ps;
+    }
+    dashCache.set(key, out);
+    return out;
+  }
+  const dashLinger = (g) => (g.next - g.start === 1 && dashPieces(g.start) ? 1 + (settings.nameLingerPct ?? 75) / 100 : 1);
+  const lingerFor = (g) => (figIndex(words[g.start]) >= 0 ? figureHold() : Math.max(nameLinger(g), numberLinger(g), dashLinger(g)));
   function nameLinger(g) {
     if (settings.nameLinger === false) return 1;
     if (!names) names = findNames(words, paraEnd);
@@ -359,11 +386,13 @@ export async function renderReader(root, docId, mode, navigate) {
     if (pacer && pacer.playing && !stage.contains(e.target)) { e.preventDefault(); if (!tapZoneJump(e)) userToggle(); }
   });
   // RSVP tap zones while playing: the screen is an invisible 3×3 grid. Left column, top two
-  // rows: back about 10 seconds of reading. Right column, top two rows: ahead about 5 seconds.
-  // Anywhere else pauses. Jumps keep playing and snap to a sentence start when one is close.
+  // rows: back about 5 seconds of reading. Right column, top two rows: ahead about 5 seconds.
+  // Taps add up: three quick taps go about 15 seconds (Dan's idea). Anywhere else pauses.
+  // Jumps keep playing and snap to a sentence start when one is close.
   const tapFlash = h('div', { class: 'tap-flash', 'aria-hidden': 'true' });
   wrap.append(tapFlash);
   let flashTimer = 0;
+  let tapStreak = { dir: 0, n: 0, at: 0 };
   function tapZoneJump(e) {
     if (mode !== 'rsvp' || !settings.tapZones || !pacer || !pacer.playing) return false;
     const W = window.innerWidth, H = window.innerHeight;
@@ -371,7 +400,9 @@ export async function renderReader(root, docId, mode, navigate) {
     const col = e.clientX < W / 3 ? -1 : e.clientX > (W * 2) / 3 ? 1 : 0;
     if (!col) return false;
     const perSec = Math.max(50, settings.wpm) / 60;
-    const n = Math.max(3, Math.round(perSec * (col < 0 ? 10 : 5)));
+    const n = Math.max(3, Math.round(perSec * 5));
+    const now = performance.now();
+    tapStreak = tapStreak.dir === col && now - tapStreak.at < 1500 ? { dir: col, n: tapStreak.n + 1, at: now } : { dir: col, n: 1, at: now };
     const at = pacer.index;
     let to = at + col * n;
     if (col < 0) {
@@ -385,10 +416,10 @@ export async function renderReader(root, docId, mode, navigate) {
       }
     }
     pacer.jumpTo(to);
-    tapFlash.textContent = col < 0 ? '−10s' : '+5s';
+    tapFlash.textContent = `${col < 0 ? '−' : '+'}${tapStreak.n * 5}s`;
     tapFlash.className = `tap-flash show ${col < 0 ? 'left' : 'right'}`;
     clearTimeout(flashTimer);
-    flashTimer = setTimeout(() => { tapFlash.className = 'tap-flash'; }, 550);
+    flashTimer = setTimeout(() => { tapFlash.className = 'tap-flash'; }, 900);
     return true;
   }
   root.append(wrap);
@@ -580,14 +611,16 @@ export async function renderReader(root, docId, mode, navigate) {
     return anchorCache.x;
   }
 
-  function showRsvp(g) {
+  let pieceTimer = 0;
+  function showRsvp(g, shown) {
     // A picture: a 🖼 marker in place of the words (the picture itself opens full screen).
     const isFig = figIndex(g.words[0]) >= 0;
     figMark.hidden = !isFig;
     wordBox.style.visibility = isFig ? 'hidden' : '';
     wordBox.parentElement?.classList.toggle('is-fig', isFig);
     if (isFig) return;
-    const parts = splitForDisplay(settings.compactNumbers === false ? g.words : g.words.map(compactNumber));
+    const ws = shown || g.words;
+    const parts = splitForDisplay(settings.compactNumbers === false ? ws : ws.map(compactNumber));
     left.textContent = parts.left;
     focal.textContent = parts.focal;
     right.textContent = parts.right;
@@ -885,7 +918,10 @@ export async function renderReader(root, docId, mode, navigate) {
     pacer = new Pacer({
       words, paraEnd, index, settings: modeSettings,
       onShow: (g) => {
-        if (mode === 'rsvp') showRsvp(g); else if (!peeking) showGuide(g);
+        clearTimeout(pieceTimer);
+        // While playing, a too-wide dashed word starts with its first piece (paused: the whole word).
+        const ps = mode === 'rsvp' && pacer && pacer.playing && g.next - g.start === 1 ? dashPieces(g.start) : null;
+        if (mode === 'rsvp') showRsvp(g, ps ? [ps[0]] : null); else if (!peeking) showGuide(g);
         if (mode === 'rsvp' && pacer && pacer.playing && settings.figurePause !== false && figIndex(g.words[0]) >= 0) stopAtFigure(g);
         if (pacer) updateProgress();
         if (pacer && pacer.playing) watchChapterEnd(g.start);
@@ -904,9 +940,28 @@ export async function renderReader(root, docId, mode, navigate) {
       },
       onEnd: finished,
     });
+    // The rest of a dashed word's pieces share the word's time.
+    pacer.onTiming = (g, ms) => {
+      if (mode !== 'rsvp' || g.next - g.start !== 1) return;
+      const ps = dashPieces(g.start);
+      if (!ps) return;
+      let k = 1;
+      const next = () => {
+        if (!pacer.playing || pacer.index !== g.start || k >= ps.length) return;
+        showRsvp(g, [ps[k++]]);
+        pieceTimer = setTimeout(next, ms / ps.length);
+      };
+      clearTimeout(pieceTimer);
+      pieceTimer = setTimeout(next, ms / ps.length);
+    };
     pacer.extraDelay = lingerFor;
     pacer.nameRun = groupRun;
-    pacer.limitGroup = (i, n, auto) => (mode === 'guide' ? sameLineCount(i, n) : auto ? widthCount(i, n) : n);
+    pacer.limitGroup = (i, n, auto) => {
+      if (mode === 'guide') return sameLineCount(i, n);
+      // A dashed word too wide for the line gets a flash to itself.
+      for (let k = i; k < i + n && k < words.length; k++) if (dashPieces(k)) { n = k === i ? 1 : k - i; break; }
+      return auto ? widthCount(i, n) : n;
+    };
     if (mode === 'rsvp') fitRsvpSize();
     pacer.show();
     updateProgress();

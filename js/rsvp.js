@@ -89,6 +89,7 @@ export class Pacer {
     let ms = base * delayFactor(g.words, g.endsParagraph, this.settings, this.avgLen);
     if (this.extraDelay) ms *= this.extraDelay(g); // e.g. a name seen for the first time
     if (this.rampLeft > 0) { ms *= 1 + this.rampLeft * 0.12; this.rampLeft--; }
+    if (this.onTiming) this.onTiming(g, ms); // e.g. a long hyphenated word shown in pieces
     this.timer = setTimeout(() => {
       this.wordsAdvanced += g.next - g.start;
       if (g.next >= this.words.length) {
