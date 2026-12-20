@@ -91,7 +91,7 @@ export async function catalogInfo() {
 
 export async function downloadCatalog(onProgress = () => {}) {
   const s = await getSettings();
-  if (!s.inboxUrl || !s.inboxConnected) throw new Error('The catalog downloads through your Safari inbox. Set it up first in Settings → Safari inbox.');
+  if (!s.inboxUrl || !s.inboxConnected) throw new Error('This device isn\'t connected to your Safari inbox, so the catalog can\'t download here. Use the phone that is connected, or set up the inbox in Settings → Safari inbox.');
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 180000);
   try {

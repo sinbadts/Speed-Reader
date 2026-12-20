@@ -137,7 +137,7 @@ export function collectInbox(saveFn) {
 async function inboxOrThrow() {
   const s = await getSettings();
   if (!s.inboxUrl || !s.inboxConnected) {
-    const e = new Error('Free-book search uses your Safari inbox. Set it up first in Settings → Safari inbox.');
+    const e = new Error('This device isn\'t connected to your Safari inbox, so free-book search can\'t run here. Use the phone that is connected, or set up the inbox in Settings → Safari inbox.');
     e.code = 'NO_INBOX';
     throw e;
   }

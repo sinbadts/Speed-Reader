@@ -69,7 +69,7 @@ function aiError(msg, code) { const e = new Error(msg); e.code = code; return e;
 
 async function ask(body, { timeout = 120000 } = {}) {
   const s = await getSettings();
-  if (!s.inboxUrl || !s.inboxConnected) throw aiError('Smart questions go through your Safari inbox. Set it up first in Settings → Safari inbox.', 'NO_INBOX');
+  if (!s.inboxUrl || !s.inboxConnected) throw aiError('This device isn\'t connected to your Safari inbox, so Smart questions can\'t run here. Use the phone that is connected, or set up the inbox in Settings → Safari inbox.', 'NO_INBOX');
   if (typeof navigator !== 'undefined' && navigator.onLine === false) throw aiError('You are offline. Smart questions need the internet.', 'OFFLINE');
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeout);
