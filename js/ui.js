@@ -61,7 +61,11 @@ export function modal({ title, body, buttons = [{ label: 'OK', value: true, prim
   return new Promise((resolve) => {
     const backdrop = h('div', { class: 'modal-backdrop' });
     const close = (v) => { backdrop.remove(); resolve(v); };
+    // A dialog that can be dismissed gets a ✕ at the top that stays in view while its content
+    // scrolls, so a long list doesn't have to be scrolled to the end to find Close.
+    const canDismiss = buttons.some((b) => b.value === null);
     const box = h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true' },
+      canDismiss ? h('button', { class: 'modal-x', 'aria-label': 'Close', onclick: () => close(null) }, '✕') : null,
       title ? h('h2', {}, title) : null,
       typeof body === 'string' ? h('p', {}, body) : body,
       h('div', { class: 'modal-buttons' },
@@ -72,7 +76,7 @@ export function modal({ title, body, buttons = [{ label: 'OK', value: true, prim
     backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(null); });
     backdrop.append(box);
     document.body.append(backdrop);
-    box.querySelector('button.primary, button')?.focus();
+    box.querySelector('.modal-buttons button.primary, .modal-buttons button')?.focus();
   });
 }
 

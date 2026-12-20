@@ -13,7 +13,7 @@ import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js
 import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook, shortcutKeyInfo, registerSendKey } from './inbox.js';
 
-export const APP_VERSION = '1.32.0';
+export const APP_VERSION = '1.32.1';
 const view = document.getElementById('view');
 let cleanup = null;
 
