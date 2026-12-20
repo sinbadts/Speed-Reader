@@ -3,6 +3,7 @@ import { db, uid, requestPersistence, sweepImages } from './db.js';
 import { cleanText, countWords, splitTitle, tokenize, formatDuration, docKind, withoutFigures } from './text.js';
 import { importFromUrl, importEpub, importPdf, stripGutenberg } from './importers.js';
 import { renderReader } from './reader.js';
+import { drawScans } from './scans.js';
 import { renderStats } from './stats.js';
 import { buildQuiz } from './quiz.js';
 import { MODELS, DEFAULT_MODEL, MAX_WORDS, FORMATS, LEVELS, formatOf, levelOf, blankMatches, modelInfo, chosenModel, questionCount, estimateCost, money, makeQuestions, gradeAnswers, testSetup } from './ai.js';
@@ -12,7 +13,7 @@ import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js
 import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook, shortcutKeyInfo, registerSendKey } from './inbox.js';
 
-export const APP_VERSION = '1.31.0';
+export const APP_VERSION = '1.31.1';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -263,14 +264,27 @@ async function docMenu(d) {
       { label: 'Read (RSVP)', value: 'read', primary: true },
       { label: 'Guide mode', value: 'guide' },
       { label: 'Comprehension check', value: 'quiz' },
+      docKind(d) === 'book' && { label: 'Original pages (scans)', value: 'scans' },
       { label: 'Rename', value: 'rename' },
       { label: docKind(d) === 'book' ? 'Mark as article' : 'Mark as book', value: 'kind' },
       { label: 'Start over', value: 'restart' },
       { label: 'Delete', value: 'delete', danger: true },
       { label: 'Cancel', value: null },
-    ],
+    ].filter(Boolean),
   });
   if (choice === 'read') navigate(`#/read/${d.id}`);
+  else if (choice === 'scans') {
+    // Same edition list as ☰ → Scans in the reader.
+    const full = await db.get('docs', d.id);
+    const body = h('div', { class: 'panel-body' });
+    const { words } = tokenize(full.text || '');
+    drawScans(body, {
+      doc: full, words,
+      isOpen: () => body.isConnected,
+      onSaveViews: async (views) => { full.scanViews = views; const cur = await db.get('docs', d.id); if (cur) { cur.scanViews = views; await db.put('docs', cur); } },
+    });
+    await modal({ title: `Original pages: ${d.title}`, body, buttons: [{ label: 'Close', value: null }] });
+  }
   else if (choice === 'guide') navigate(`#/guide/${d.id}`);
   else if (choice === 'quiz') navigate(`#/quiz/${d.id}`);
   else if (choice === 'kind') {
