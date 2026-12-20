@@ -369,10 +369,9 @@ export async function renderReader(root, docId, mode, navigate) {
         h('button', { class: 'ctl tiny', onclick: () => chapterStep(1), 'aria-label': 'Next chapter' }, '⏭'))
       : progressLabel,
     h('div', { class: 'row controls' },
-      h('button', { class: 'ctl', onclick: () => backSentence(), 'aria-label': 'Back to start of sentence' }, '⟲'),
-      h('button', { class: 'ctl', onclick: () => jump(-settings.skipWords), 'aria-label': 'Back' }, '«'),
+      h('button', { class: 'ctl', onclick: () => pageJump(-1), 'aria-label': 'Back one page' }, '«'),
       playBtn,
-      h('button', { class: 'ctl', onclick: () => jump(settings.skipWords), 'aria-label': 'Forward' }, '»')),
+      h('button', { class: 'ctl', onclick: () => pageJump(1), 'aria-label': 'Forward one page' }, '»')),
     h('div', { class: 'row speed' },
       h('div', { class: 'speed-group' },
         h('button', { class: 'ctl small', onclick: () => changeWpm(-25), 'aria-label': 'Slower' }, '−'),
@@ -674,6 +673,7 @@ export async function renderReader(root, docId, mode, navigate) {
   // (Look Up) is unreliable inside a box the app scrolls. ▲ ▼ turn pages.
   let pageStart = null;
   let pageEnd = -1;
+  let lastPageWords = 0; // words on the last full paused page, for « » when it's off
   const pageNav = h('div', { class: 'page-nav' },
     h('button', { class: 'chip', 'aria-label': 'Previous page', onclick: (e) => { e.stopPropagation(); turnPage(-1); } }, '▲'),
     h('button', { class: 'chip', 'aria-label': 'Next page', onclick: (e) => { e.stopPropagation(); turnPage(1); } }, '▼'));
@@ -739,6 +739,7 @@ export async function renderReader(root, docId, mode, navigate) {
     }
     pageStart = start;
     pageEnd = last;
+    if (pageEnd - start > 20) lastPageWords = pageEnd - start + 1;
     guideRange = [pageStart, pageEnd];
     highlighted = [];
   }
@@ -986,9 +987,21 @@ export async function renderReader(root, docId, mode, navigate) {
 
   // ----- actions -----
   function jump(n) { pacer.seek(pacer.index + n); updateContext(); }
-  function backSentence() {
-    const s = sentenceStart(words, pacer.index);
-    pacer.seek(s === pacer.index ? sentenceStart(words, Math.max(0, s - 1)) : s);
+  // « » turn one page (Dan, 2026-12-20). Paused, the page on screen turns and reading moves to
+  // its first word. With the paused page off (RSVP), it jumps about a page's worth of words,
+  // to a sentence start.
+  function pageJump(dir) {
+    if (peeking && pageStart !== null) {
+      const before = pageStart;
+      turnPage(dir);
+      if (pageStart === before) { toast(dir > 0 ? 'This is the last page.' : 'This is the first page.', { ms: 1200 }); return; }
+      pacer.seek(pageStart);
+      updateContext();
+      return;
+    }
+    const n = lastPageWords || 150;
+    const target = Math.max(0, Math.min(words.length - 1, pacer.index + dir * n));
+    pacer.seek(dir > 0 ? Math.max(pacer.index + 1, sentenceStart(words, target)) : sentenceStart(words, target));
     updateContext();
   }
   async function changeWpm(d) {

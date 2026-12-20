@@ -13,7 +13,7 @@ import { SHORTCUT_SCRIPT, oneTapScript, inboxScript } from './shortcut-script.js
 import { catalogInfo, downloadCatalog, searchCatalog, STALE_DAYS } from './catalog.js';
 import { inboxConfig, connectInbox, disconnectInbox, collectInbox, searchBooks, downloadBook, shortcutKeyInfo, registerSendKey } from './inbox.js';
 
-export const APP_VERSION = '1.31.1';
+export const APP_VERSION = '1.32.0';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -906,7 +906,7 @@ async function renderSettings(params = new URLSearchParams()) {
     num('Flash width for Auto (share of the screen)', 'autoWidth', 30, 100, 5, '%'),
     h('p', { class: 'muted small' }, 'Auto fills each flash with as many words as fit this width at your text size, so short words like "a" and "to" ride along instead of flashing alone. Names and numbers still stay whole.'),
     num('Words highlighted (Guide)', 'guideChunk', 1, 8, 1),
-    num('Skip buttons jump by', 'skipWords', 5, 50, 5, ' words'),
+    num('Keyboard arrow keys jump by', 'skipWords', 5, 50, 5, ' words'),
     check('RSVP tap zones while playing: upper left goes back about 5 seconds, upper right ahead about 5 (quick taps add up: 3 taps ≈ 15 seconds), anywhere else pauses', 'tapZones'),
     (() => {
       const sel = h('select', { class: 'input' }, h('option', { value: 'length' }, 'By length'), h('option', { value: 'word' }, 'Per word'));
@@ -1088,7 +1088,7 @@ function renderHelp() {
   page.append(h('section', { class: 'card' }, h('h2', {}, 'Reading tips'),
     h('ul', {},
       h('li', {}, 'Tap the word to pause. While paused you see the whole sentence; tap any word in it to jump there.'),
-      h('li', {}, '⟲ goes back to the start of the sentence. « and » skip a few words.'),
+      h('li', {}, '« and » turn back or ahead one page. ⏮ goes to the start of the chapter (tap again for the one before); ⏭ goes to the next chapter.'),
       h('li', {}, 'Guide mode shows the full text with a moving highlight. It is easier for dense material.'),
       h('li', {}, 'A plan (my suggestion, not research-based): start where reading feels easy, then raise the speed by 25 wpm when your check scores stay at 3 out of 4 or better.'))));
   view.append(page);
