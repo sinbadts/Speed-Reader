@@ -52,18 +52,24 @@ export async function renderReader(root, docId, mode, navigate) {
     return el;
   }
   const shownWord = (w) => (figIndex(w) >= 0 ? FIG_LABEL : w);
+  // Where each picture sits: [word index, figure number].
+  const figPlaces = [];
+  if (figs.length) for (let k = 0; k < words.length; k++) { const n = figIndex(words[k]); if (n >= 0 && figs[n]) figPlaces.push([k, n]); }
   // Full screen: the picture and its caption. Tap to close (with Zoom on, use Continue).
   let viewerOpen = false;
-  function openFigure(n) {
+  // onGo: from the Pictures list, a "Go to this spot" button that moves your place there.
+  function openFigure(n, { onGo } = {}) {
     if (viewerOpen) return Promise.resolve();
     viewerOpen = true;
     return new Promise((resolve) => {
       const fig = figureEl(n, 'fig-full');
       const zoomBtn = h('button', { class: 'chip' }, 'Zoom');
-      const goBtn = h('button', { class: 'btn primary' }, 'Continue');
+      const goBtn = h('button', { class: onGo ? 'btn' : 'btn primary' }, onGo ? 'Close' : 'Continue');
+      const spotBtn = onGo ? h('button', { class: 'btn primary' }, 'Go to this spot') : null;
       const box = h('div', { class: 'fig-viewer', role: 'dialog', 'aria-label': 'Picture' },
         h('div', { class: 'fig-scroll' }, fig),
-        h('div', { class: 'fig-bar' }, zoomBtn, h('span', { class: 'muted small' }, 'Tap to continue'), goBtn));
+        h('div', { class: 'fig-bar' }, zoomBtn, onGo ? '' : h('span', { class: 'muted small' }, 'Tap to continue'), h('span', { class: 'fig-bar-end' }, goBtn, spotBtn)));
+      if (spotBtn) spotBtn.addEventListener('click', (e) => { e.stopPropagation(); close(); onGo(); });
       const close = () => { box.remove(); document.removeEventListener('keydown', key, true); viewerOpen = false; resolve(); };
       const key = (e) => { if ([' ', 'Enter', 'Escape'].includes(e.key)) { e.preventDefault(); e.stopPropagation(); close(); } };
       zoomBtn.addEventListener('click', (e) => { e.stopPropagation(); box.classList.toggle('zoomed'); zoomBtn.textContent = box.classList.contains('zoomed') ? 'Fit' : 'Zoom'; });
@@ -365,12 +371,27 @@ export async function renderReader(root, docId, mode, navigate) {
     sizeBtn,
     widthBtn,
     modeBtn,
+    h('button', { class: 'chip', onclick: () => quickBookmark(), 'aria-label': 'Bookmark this spot' }, '🔖'),
     h('button', { class: 'chip', onclick: () => showPanel(), 'aria-label': hasChapters ? 'Contents, bookmarks and search' : 'Bookmarks and search' }, '☰'));
 
   // Near the end, a Delete button appears above the controls (Undo for 10 seconds after).
   const endDelete = h('button', { class: 'chip end-delete', hidden: true }, '🗑 Done? Delete from Library');
   endDelete.addEventListener('click', () => deleteHere());
+  // After a jump (Contents, Search, a bookmark, a picture, the chapter buttons or the slider),
+  // a button goes back to where you were. Tapping it again returns, so you can flip between the two.
+  const jumpBack = h('button', { class: 'chip jump-back', hidden: true });
+  jumpBack.addEventListener('click', () => {
+    if (backTo == null) return;
+    const here = pacer.index;
+    const to = backTo;
+    pacer.seek(to);
+    updateContext();
+    backTo = here;
+    landing = to;
+    showJumpBack();
+  });
   const controls = h('footer', { class: 'reader-bottom' },
+    jumpBack,
     endDelete,
     progress,
     progressLabel,
@@ -939,6 +960,7 @@ export async function renderReader(root, docId, mode, navigate) {
         if (pacer && pacer.playing) watchChapterEnd(g.start);
         if (pacer && pacer.playing) watchEyes();
         lastShown = g.start;
+        if (pacer && pacer.playing) forgetJumpBack(g.start);
       },
       onStateChange: (playing) => {
         playBtn.replaceChildren(icon(playing ? 'pause' : 'play', 30));
@@ -1038,7 +1060,11 @@ export async function renderReader(root, docId, mode, navigate) {
     if (mode === 'rsvp') fitRsvpSize();
     pacer.seek(pacer.index);
   });
-  progress.addEventListener('input', () => { pacer.seek(Number(progress.value)); updateContext(); });
+  let dragFrom = null;
+  progress.addEventListener('pointerdown', () => { dragFrom = pacer.index; });
+  progress.addEventListener('touchstart', () => { if (dragFrom == null) dragFrom = pacer.index; }, { passive: true });
+  progress.addEventListener('input', () => { if (dragFrom == null) dragFrom = pacer.index; pacer.seek(Number(progress.value)); updateContext(); });
+  progress.addEventListener('change', () => { if (dragFrom != null) leap(pacer.index, dragFrom); dragFrom = null; });
   // Play/pause started by the reader (button, tap, space). Starting play closes the Aa panel.
   function userToggle() {
     pacer.toggle();
@@ -1190,6 +1216,35 @@ export async function renderReader(root, docId, mode, navigate) {
     await saveSettings({ guideWidth: next });
   }
 
+  let backTo = null; // where you were before the last jump
+  let landing = null; // where that jump took you
+  function showJumpBack() {
+    jumpBack.hidden = backTo == null;
+    if (backTo != null) jumpBack.textContent = `↩ Back to where you were (${pctOf(backTo)})`;
+  }
+  // Move your place a long way, remembering where you were.
+  function leap(i, from = pacer.index) {
+    pacer.seek(i);
+    updateContext();
+    if (Math.abs(pacer.index - from) > 30) { backTo = from; landing = pacer.index; showJumpBack(); }
+  }
+  // Reading on well past the spot you jumped to: the way back is forgotten.
+  function forgetJumpBack(i) {
+    if (backTo != null && landing != null && Math.abs(i - landing) > 400) { backTo = null; landing = null; showJumpBack(); }
+  }
+  // 🔖 in the top bar: bookmark this spot in one tap (Undo in the message).
+  async function quickBookmark() {
+    const i = pacer.playing ? pacer.groupAt(pacer.index).start : pacer.index;
+    if ((doc.bookmarks || []).some((m) => Math.abs(m.i - i) <= 3)) { toast('This spot is already bookmarked. See ☰ → Bookmarks.', { ms: 2500 }); return; }
+    const mark = { i, at: Date.now() };
+    doc.bookmarks = [...(doc.bookmarks || []), mark];
+    await persist();
+    toast(`Bookmarked (${pctOf(i)}). ☰ → Bookmarks lists them.`, {
+      action: 'Undo', ms: 4000,
+      onAction: async () => { doc.bookmarks = (doc.bookmarks || []).filter((m) => m !== mark); await persist(); },
+    });
+  }
+
   function chapterStep(dir) {
     const i = pacer.index;
     const chs = doc.chapters;
@@ -1199,8 +1254,7 @@ export async function renderReader(root, docId, mode, navigate) {
     let target = dir > 0 ? cur + 1 : (i - chs[cur].wordIndex > 20 ? cur : cur - 1);
     if (target < 0) target = 0;
     if (target >= chs.length) { toast('This is the last chapter.', { ms: 1500 }); return; }
-    pacer.seek(chs[target].wordIndex);
-    updateContext();
+    leap(chs[target].wordIndex);
     toast(chs[target].title, { ms: 1200 });
   }
 
@@ -1219,6 +1273,7 @@ export async function renderReader(root, docId, mode, navigate) {
       ['bookmarks', 'Bookmarks'],
       ['search', 'Search'],
       isArticle && ['summary', 'Summary'],
+      figPlaces.length && ['pictures', 'Pictures'],
       ['about', 'About'],
       !isArticle && ['scans', 'Scans'],
     ].filter(Boolean);
@@ -1230,7 +1285,7 @@ export async function renderReader(root, docId, mode, navigate) {
       b.dataset.k = k;
       return b;
     });
-    const go = (i) => { pacer.seek(i); updateContext(); document.querySelector('.modal-backdrop')?.click(); };
+    const go = (i) => { leap(i); document.querySelector('.modal-backdrop')?.click(); };
     function draw() {
       lastPanelTab = current;
       tabBtns.forEach((b) => b.classList.toggle('selected', b.dataset.k === current));
@@ -1239,6 +1294,7 @@ export async function renderReader(root, docId, mode, navigate) {
       else if (current === 'bookmarks') drawBookmarks();
       else if (current === 'search') drawSearch();
       else if (current === 'about') drawAbout();
+      else if (current === 'pictures') drawPictures();
       else if (current === 'scans') drawScans(body, {
         doc, words,
         isOpen: () => current === 'scans' && body.isConnected,
@@ -1328,6 +1384,28 @@ export async function renderReader(root, docId, mode, navigate) {
       body.append(input, note, out);
       run();
       setTimeout(() => input.focus(), 50);
+    }
+
+    // Every picture in the book: tap one to see it full screen, then "Go to this spot".
+    function drawPictures() {
+      const here = pacer.index;
+      const grid = h('div', { class: 'pic-grid' });
+      let cur = null;
+      for (const [i, n] of figPlaces) {
+        const f = figs[n] || {};
+        const img = h('img', { alt: '', loading: 'lazy' });
+        figureUrl(n).then((url) => { if (url) img.src = url; else img.replaceWith(h('span', { class: 'pic-missing' }, '🖼')); });
+        const label = f.caption || f.alt || chapterTitleAt(i) || 'Picture';
+        const tile = h('button', { class: `pic-tile${i <= here ? ' read' : ''}` }, img,
+          h('span', { class: 'pic-cap' }, label),
+          h('span', { class: 'pic-where muted' }, pctOf(i)));
+        tile.addEventListener('click', () => openFigure(n, { onGo: () => go(i) }));
+        if (i <= here) cur = tile;
+        grid.append(tile);
+      }
+      body.append(h('p', { class: 'muted small' }, `${figPlaces.length} picture${figPlaces.length > 1 ? 's' : ''}. Tap one to see it, then "Go to this spot" to read from there.`), grid);
+      // Scroll only the grid (not the whole panel) to the last picture you passed.
+      requestAnimationFrame(() => { if (cur) grid.scrollTop = Math.max(0, cur.offsetTop - grid.offsetTop - grid.clientHeight / 3); });
     }
 
     // "About this book": the details the publisher put in the EPUB, plus what the app knows.
