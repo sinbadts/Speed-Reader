@@ -157,6 +157,8 @@ body.reading { padding-bottom: 0; }
 .modal { background: var(--surface); color: var(--text); border-radius: 16px; padding: 16px; width: 100%; max-width: 480px;
   max-height: 85vh; overflow-y: auto; margin-bottom: env(safe-area-inset-bottom); }
 .modal h2 { margin-top: 0; word-break: break-word; }
+.modal-x { position: sticky; top: 0; float: right; z-index: 2; margin: -6px -6px 0 8px; width: 36px; height: 36px; border-radius: 50%;
+  border: 1px solid var(--line); background: var(--surface2); color: var(--text); font-size: 17px; line-height: 1; cursor: pointer; }
 .modal-buttons { display: grid; gap: 8px; margin-top: 12px; }
 .chapter-list { display: grid; gap: 4px; max-height: 55vh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
 .chapter.current { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
