@@ -35,6 +35,14 @@ export function tokenize(text) {
   return { words, paraEnd: Uint8Array.from(paraEndList), paraStart };
 }
 
+// A picture in the text is its own paragraph holding one "word", ⟦fig:3⟧, where 3 is its
+// place in doc.figures. Readers show it as a picture; checks and summaries leave it out.
+const FIG_RE = /^⟦fig:(\d+)⟧$/;
+export const figToken = (n) => `⟦fig:${n}⟧`;
+export function figIndex(w) { const m = FIG_RE.exec(w || ''); return m ? Number(m[1]) : -1; }
+export const withoutFigures = (ws) => ws.filter((w) => !FIG_RE.test(w));
+export const FIG_LABEL = '🖼 Picture';
+
 export function countWords(text) {
   const m = text.match(/\S+/g);
   return m ? m.length : 0;

@@ -23,7 +23,7 @@
 //   DELETE /api/items/ID             remove an article after the app saved it
 //   GET    /api/version              which features this inbox has
 //   GET    /books/search?q=&topic=&page=  search Project Gutenberg (via gutendex.com)
-//   GET    /books/get/ID             download one Gutenberg book (EPUB, or text)
+//   GET    /books/get/ID[?images=1]  download one Gutenberg book (EPUB, or text); images=1 prefers the illustrated EPUB
 //   GET    /books/catalog            the whole Gutenberg catalog (CSV, about 14 MB), for instant search on the phone
 //   POST   /ai/messages              Smart questions: passes a request on to Claude (needs the ANTHROPIC_API_KEY secret)
 //
@@ -39,7 +39,7 @@
 //     add a plain variable AI_DAILY_LIMIT, e.g. 100.
 //   - answers capped at 8,000 tokens, and each request at about 600,000 characters.
 
-const VERSION = 5; // 2 = free-book search and download; 3 = catalog download; 4 = Smart questions; 5 = send-only key + AI limits
+const VERSION = 6; // 2 = free-book search and download; 3 = catalog download; 4 = Smart questions; 5 = send-only key + AI limits; 6 = books with pictures
 const AI_MODELS = ['claude-haiku-5-5', 'claude-sonnet-5-5'];
 const AI_DAILY_LIMIT = 60;
 const AI_MAX_TOKENS = 8000;
@@ -278,9 +278,11 @@ export default {
       const m = path.match(/^\/books\/get\/(\d{1,7})$/);
       if (m) {
         const id = m[1];
+        const noImages = [`https://www.gutenberg.org/ebooks/${id}.epub.noimages`, 'application/epub+zip'];
+        const withImages = [`https://www.gutenberg.org/ebooks/${id}.epub3.images`, 'application/epub+zip'];
+        // ?images=1 (app 1.30 on): the illustrated EPUB first.
         const tries = [
-          [`https://www.gutenberg.org/ebooks/${id}.epub.noimages`, 'application/epub+zip'],
-          [`https://www.gutenberg.org/ebooks/${id}.epub3.images`, 'application/epub+zip'],
+          ...(url.searchParams.get('images') === '1' ? [withImages, noImages] : [noImages, withImages]),
           [`https://www.gutenberg.org/cache/epub/${id}/pg${id}.txt`, 'text/plain;charset=utf-8'],
         ];
         let last = 0;

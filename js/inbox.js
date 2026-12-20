@@ -162,12 +162,14 @@ export async function searchBooks(q, page = 1, topic = '') {
 }
 
 // Returns a File (EPUB or plain text) for a Project Gutenberg book id.
-export async function downloadBook(id, title) {
+// pictures: ask for the illustrated EPUB (inbox code version 6; older versions ignore it and
+// send the one without pictures).
+export async function downloadBook(id, title, { pictures = false } = {}) {
   const s = await inboxOrThrow();
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 60000);
   try {
-    const res = await fetch(`${s.inboxUrl}/books/get/${encodeURIComponent(id)}`, {
+    const res = await fetch(`${s.inboxUrl}/books/get/${encodeURIComponent(id)}${pictures ? '?images=1' : ''}`, {
       headers: { Authorization: 'Bearer ' + s.inboxToken }, cache: 'no-store', signal: ctrl.signal,
     });
     if (!res.ok) {

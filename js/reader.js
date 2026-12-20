@@ -1,6 +1,6 @@
 // Reading screen: RSVP mode and Guide mode share one engine (Pacer).
 import { db, uid } from './db.js';
-import { tokenize, sentenceStart, formatDuration, docKind, findNames, capKey, nameRunLength, leadingTitles, isNameJoiner, numberRunLength, digitCount, compactNumber } from './text.js';
+import { tokenize, sentenceStart, formatDuration, docKind, findNames, capKey, nameRunLength, leadingTitles, isNameJoiner, numberRunLength, digitCount, compactNumber, figIndex, withoutFigures, FIG_LABEL } from './text.js';
 import { chosenModel, modelInfo, estimateSummaryCost, summarize, money } from './ai.js';
 import { Pacer, splitForDisplay } from './rsvp.js';
 import { h, modal, toast, deleteDocWithUndo, applyTheme, getSettings, saveSettings, getPaces, READ_FONTS, readFontStack } from './ui.js';
@@ -17,6 +17,65 @@ export async function renderReader(root, docId, mode, navigate) {
   if (!words.length) {
     root.append(h('div', { class: 'page' }, h('p', {}, 'This item has no text.')));
     return () => {};
+  }
+
+  // ----- pictures (EPUB books): ⟦fig:N⟧ in the text, image bytes in the 'images' store -----
+  const figs = doc.figures || [];
+  const figUrls = new Map(); // stored image number → object URL (null: not on this phone)
+  async function figureUrl(n) {
+    const f = figs[n];
+    if (!f) return null;
+    if (figUrls.has(f.img)) return figUrls.get(f.img);
+    let url = null;
+    try {
+      const row = await db.get('images', `${docId}/${f.img}`);
+      if (row && row.data) url = URL.createObjectURL(new Blob([row.data], { type: row.type || 'image/jpeg' }));
+    } catch (e) { console.warn('Picture not loaded', e); }
+    figUrls.set(f.img, url);
+    return url;
+  }
+  const MISSING_PICTURE = 'This picture isn\'t on this phone (backups leave pictures out). Open the EPUB again to get the pictures.';
+  // A picture with its caption, for the Guide page, the paused page and the full-screen view.
+  function figureEl(n, cls = 'fig') {
+    const f = figs[n] || {};
+    // The size is known before the picture loads, so pages are laid out right the first time.
+    const img = h('img', { alt: '', width: f.w || null, height: f.h || null, draggable: 'false',
+      style: f.w && f.h ? { aspectRatio: `${f.w} / ${f.h}`, width: `min(100%, ${f.w}px)` } : null });
+    if (f.alt || f.caption) img.setAttribute('aria-label', f.alt || f.caption);
+    const el = h('span', { class: cls, 'data-fig': n }, img,
+      f.caption ? h('span', { class: 'fig-cap' }, f.caption) : (f.alt ? h('span', { class: 'fig-cap alt' }, f.alt) : ''));
+    figureUrl(n).then((url) => {
+      if (url) img.src = url;
+      else img.replaceWith(h('span', { class: 'fig-missing' }, `🖼 ${MISSING_PICTURE}`));
+    });
+    return el;
+  }
+  const shownWord = (w) => (figIndex(w) >= 0 ? FIG_LABEL : w);
+  // Full screen: the picture and its caption. Tap to close (with Zoom on, use Continue).
+  let viewerOpen = false;
+  function openFigure(n) {
+    if (viewerOpen) return Promise.resolve();
+    viewerOpen = true;
+    return new Promise((resolve) => {
+      const fig = figureEl(n, 'fig-full');
+      const zoomBtn = h('button', { class: 'chip' }, 'Zoom');
+      const goBtn = h('button', { class: 'btn primary' }, 'Continue');
+      const box = h('div', { class: 'fig-viewer', role: 'dialog', 'aria-label': 'Picture' },
+        h('div', { class: 'fig-scroll' }, fig),
+        h('div', { class: 'fig-bar' }, zoomBtn, h('span', { class: 'muted small' }, 'Tap to continue'), goBtn));
+      const close = () => { box.remove(); document.removeEventListener('keydown', key, true); viewerOpen = false; resolve(); };
+      const key = (e) => { if ([' ', 'Enter', 'Escape'].includes(e.key)) { e.preventDefault(); e.stopPropagation(); close(); } };
+      zoomBtn.addEventListener('click', (e) => { e.stopPropagation(); box.classList.toggle('zoomed'); zoomBtn.textContent = box.classList.contains('zoomed') ? 'Fit' : 'Zoom'; });
+      goBtn.addEventListener('click', (e) => { e.stopPropagation(); close(); });
+      box.addEventListener('click', () => { if (!box.classList.contains('zoomed')) close(); });
+      document.addEventListener('keydown', key, true);
+      document.body.append(box);
+    });
+  }
+  // How long a picture stays up when reading doesn't stop for it: about 1.5 seconds.
+  function figureHold() {
+    const base = 60000 / Math.max(50, settings.wpm);
+    return Math.max(1, 1500 / (base * (settings.smartPauses ? 2.2 : 1)));
   }
 
   // ----- names: linger a little the first time a name appears in this book -----
@@ -80,7 +139,34 @@ export async function renderReader(root, docId, mode, navigate) {
     // 1–2 digits get about half the extra time; 8 or more digits get twice the extra time.
     return 1 + ((settings.numberLingerPct ?? 50) / 100) * Math.min(2, 0.4 + d / 5);
   }
-  const lingerFor = (g) => Math.max(nameLinger(g), numberLinger(g));
+  // RSVP: a word joined by hyphens or dashes that is wider than the line ("well-to-do-looking",
+  // "said—and then") is shown in pieces split after a dash, like a long name, instead of
+  // shrinking. It gets the same extra time as a new name (Dan's idea).
+  const dashCache = new Map();
+  function dashPieces(i) {
+    if (mode !== 'rsvp' || wordBox.clientWidth <= 0) return null;
+    const w = words[i];
+    if (!/[^-–—\/][-–—\/]+[^-–—\/]/.test(w)) return null;
+    const key = `${i}|${pieceKey()}`;
+    if (dashCache.has(key)) return dashCache.get(key);
+    const limit = wordBox.clientWidth - 8;
+    measureCtx.font = fontAt(rsvpSize);
+    const wd = (t) => measureCtx.measureText(t).width;
+    let out = null;
+    if (wd(w) > limit) {
+      const parts = w.match(/[^-–—\/]+[-–—\/]*|[-–—\/]+/g) || [w];
+      const ps = [];
+      for (const p of parts) {
+        if (ps.length && wd(ps[ps.length - 1] + p) <= limit) ps[ps.length - 1] += p;
+        else ps.push(p);
+      }
+      if (ps.length > 1) out = ps;
+    }
+    dashCache.set(key, out);
+    return out;
+  }
+  const dashLinger = (g) => (g.next - g.start === 1 && dashPieces(g.start) ? 1 + (settings.nameLingerPct ?? 75) / 100 : 1);
+  const lingerFor = (g) => (figIndex(words[g.start]) >= 0 ? figureHold() : Math.max(nameLinger(g), numberLinger(g), dashLinger(g)));
   function nameLinger(g) {
     if (settings.nameLinger === false) return 1;
     if (!names) names = findNames(words, paraEnd);
@@ -300,11 +386,13 @@ export async function renderReader(root, docId, mode, navigate) {
     if (pacer && pacer.playing && !stage.contains(e.target)) { e.preventDefault(); if (!tapZoneJump(e)) userToggle(); }
   });
   // RSVP tap zones while playing: the screen is an invisible 3×3 grid. Left column, top two
-  // rows: back about 10 seconds of reading. Right column, top two rows: ahead about 5 seconds.
-  // Anywhere else pauses. Jumps keep playing and snap to a sentence start when one is close.
+  // rows: back about 5 seconds of reading. Right column, top two rows: ahead about 5 seconds.
+  // Taps add up: three quick taps go about 15 seconds (Dan's idea). Anywhere else pauses.
+  // Jumps keep playing and snap to a sentence start when one is close.
   const tapFlash = h('div', { class: 'tap-flash', 'aria-hidden': 'true' });
   wrap.append(tapFlash);
   let flashTimer = 0;
+  let tapStreak = { dir: 0, n: 0, at: 0 };
   function tapZoneJump(e) {
     if (mode !== 'rsvp' || !settings.tapZones || !pacer || !pacer.playing) return false;
     const W = window.innerWidth, H = window.innerHeight;
@@ -312,7 +400,9 @@ export async function renderReader(root, docId, mode, navigate) {
     const col = e.clientX < W / 3 ? -1 : e.clientX > (W * 2) / 3 ? 1 : 0;
     if (!col) return false;
     const perSec = Math.max(50, settings.wpm) / 60;
-    const n = Math.max(3, Math.round(perSec * (col < 0 ? 10 : 5)));
+    const n = Math.max(3, Math.round(perSec * 5));
+    const now = performance.now();
+    tapStreak = tapStreak.dir === col && now - tapStreak.at < 1500 ? { dir: col, n: tapStreak.n + 1, at: now } : { dir: col, n: 1, at: now };
     const at = pacer.index;
     let to = at + col * n;
     if (col < 0) {
@@ -326,10 +416,10 @@ export async function renderReader(root, docId, mode, navigate) {
       }
     }
     pacer.jumpTo(to);
-    tapFlash.textContent = col < 0 ? '−10s' : '+5s';
+    tapFlash.textContent = `${col < 0 ? '−' : '+'}${tapStreak.n * 5}s`;
     tapFlash.className = `tap-flash show ${col < 0 ? 'left' : 'right'}`;
     clearTimeout(flashTimer);
-    flashTimer = setTimeout(() => { tapFlash.className = 'tap-flash'; }, 550);
+    flashTimer = setTimeout(() => { tapFlash.className = 'tap-flash'; }, 900);
     return true;
   }
   root.append(wrap);
@@ -340,6 +430,7 @@ export async function renderReader(root, docId, mode, navigate) {
   const focal = h('span', { class: 'w-focal' });
   const right = h('span', { class: 'w-right' });
   const wordBox = h('div', { class: 'word' }, left, focal, right);
+  const figMark = h('div', { class: 'fig-mark', hidden: true }, FIG_LABEL);
   const context = h('div', { class: 'context' });
   const hint = h('div', { class: 'hint' }, 'Tap to start · tap again to pause');
 
@@ -367,6 +458,15 @@ export async function renderReader(root, docId, mode, navigate) {
       const a = paraStart[q];
       const b = q + 1 < paraStart.length ? paraStart[q + 1] : words.length;
       const para = document.createElement('p');
+      const fig = b - a === 1 ? figIndex(words[a]) : -1;
+      if (fig >= 0) {
+        const s = figureEl(fig, 'fig');
+        s.dataset.i = a;
+        para.className = 'fig-para';
+        para.append(s);
+        frag.append(para);
+        continue;
+      }
       for (let k = a; k < b; k++) {
         const s = document.createElement('span');
         s.textContent = words[k];
@@ -415,6 +515,14 @@ export async function renderReader(root, docId, mode, navigate) {
     const box = guideBox.getBoundingClientRect();
     const rel = first.getBoundingClientRect().top - box.top;
     const lineTop = guideBox.scrollTop + rel;
+    // A picture: bring the whole picture into view, its top near the top of the screen.
+    if (first.classList.contains('fig')) {
+      const fh = first.getBoundingClientRect().height;
+      if (rel >= 0 && rel + fh <= box.height) return;
+      lastLineTop = lineTop;
+      guideBox.scrollTo({ top: Math.max(0, lineTop - 16), behavior: 'auto' });
+      return;
+    }
     // "Page" (default): while playing, the text stays still and the highlight moves down the
     // lines. Only when it nears the bottom does the text jump once, like turning a page,
     // keeping the last two lines at the top so your eyes find their place.
@@ -503,8 +611,16 @@ export async function renderReader(root, docId, mode, navigate) {
     return anchorCache.x;
   }
 
-  function showRsvp(g) {
-    const parts = splitForDisplay(settings.compactNumbers === false ? g.words : g.words.map(compactNumber));
+  let pieceTimer = 0;
+  function showRsvp(g, shown) {
+    // A picture: a 🖼 marker in place of the words (the picture itself opens full screen).
+    const isFig = figIndex(g.words[0]) >= 0;
+    figMark.hidden = !isFig;
+    wordBox.style.visibility = isFig ? 'hidden' : '';
+    wordBox.parentElement?.classList.toggle('is-fig', isFig);
+    if (isFig) return;
+    const ws = shown || g.words;
+    const parts = splitForDisplay(settings.compactNumbers === false ? ws : ws.map(compactNumber));
     left.textContent = parts.left;
     focal.textContent = parts.focal;
     right.textContent = parts.right;
@@ -574,7 +690,9 @@ export async function renderReader(root, docId, mode, navigate) {
       const para = document.createElement('p');
       para.dataset.start = k;
       para.dataset.end = end;
-      para.textContent = words.slice(k, end).join(' ');
+      const fig = end - k === 1 && paraEnd[k] ? figIndex(words[k]) : -1;
+      if (fig >= 0) { para.className = 'fig-para'; para.append(figureEl(fig, 'fig')); }
+      else para.textContent = words.slice(k, end).join(' ');
       frag.append(para);
       count += end - k;
       k = end;
@@ -589,6 +707,14 @@ export async function renderReader(root, docId, mode, navigate) {
       const ps = Number(para.dataset.start);
       const pe = Number(para.dataset.end);
       if (para.getBoundingClientRect().bottom <= limit) { last = pe - 1; continue; }
+      // A picture that doesn't fit goes to the next page (unless it is the first thing on this one).
+      if (para.classList.contains('fig-para')) {
+        let next = para.nextSibling;
+        while (next) { const n = next.nextSibling; next.remove(); next = n; }
+        if (para !== guideBox.firstChild) para.remove();
+        else last = pe - 1;
+        break;
+      }
       // Find the first word in this paragraph that goes past the bottom.
       const node = para.firstChild;
       const offs = wordOffsets(ps, pe);
@@ -671,12 +797,13 @@ export async function renderReader(root, docId, mode, navigate) {
     // Undo the old highlight: put the paragraph back to plain text.
     for (const para of guideBox.querySelectorAll('p.has-hl')) {
       para.classList.remove('has-hl');
-      para.textContent = words.slice(Number(para.dataset.start), Number(para.dataset.end)).join(' ');
+      if (!para.classList.contains('fig-para')) para.textContent = words.slice(Number(para.dataset.start), Number(para.dataset.end)).join(' ');
     }
     highlighted = [];
     const g = pacer.groupAt(pacer.index);
     const para = [...guideBox.querySelectorAll('p[data-start]')].find((x) => g.start >= Number(x.dataset.start) && g.start < Number(x.dataset.end));
     if (!para) return;
+    if (para.classList.contains('fig-para')) { para.classList.add('has-hl'); return; }
     const ps = Number(para.dataset.start);
     const pe = Number(para.dataset.end);
     const ge = Math.min(g.next, pe);
@@ -735,7 +862,7 @@ export async function renderReader(root, docId, mode, navigate) {
     let b = i;
     while (b < words.length - 1 && !/[.!?…]["'’”)\]]*$/.test(words[b]) && b - a < 60) b++;
     context.replaceChildren(...words.slice(a, b + 1).flatMap((w, k) => {
-      const s = h('span', { class: a + k === i ? 'cur' : '' }, w);
+      const s = h('span', { class: a + k === i ? 'cur' : '' }, shownWord(w));
       return [s, ' '];
     }));
     context.hidden = false;
@@ -762,7 +889,7 @@ export async function renderReader(root, docId, mode, navigate) {
   function buildStage() {
     stage.replaceChildren();
     if (mode === 'rsvp') {
-      stage.append(h('div', { class: 'rsvp' }, ticks[0], wordBox, ticks[1]), context, hint);
+      stage.append(h('div', { class: 'rsvp' }, ticks[0], wordBox, figMark, ticks[1]), context, hint);
     } else {
       guideBox.style.fontSize = settings.guideFontSize + 'px';
       guideBox.style.setProperty('--gw', (settings.guideWidth || 100) + '%');
@@ -791,7 +918,11 @@ export async function renderReader(root, docId, mode, navigate) {
     pacer = new Pacer({
       words, paraEnd, index, settings: modeSettings,
       onShow: (g) => {
-        if (mode === 'rsvp') showRsvp(g); else if (!peeking) showGuide(g);
+        clearTimeout(pieceTimer);
+        // While playing, a too-wide dashed word starts with its first piece (paused: the whole word).
+        const ps = mode === 'rsvp' && pacer && pacer.playing && g.next - g.start === 1 ? dashPieces(g.start) : null;
+        if (mode === 'rsvp') showRsvp(g, ps ? [ps[0]] : null); else if (!peeking) showGuide(g);
+        if (mode === 'rsvp' && pacer && pacer.playing && settings.figurePause !== false && figIndex(g.words[0]) >= 0) stopAtFigure(g);
         if (pacer) updateProgress();
         if (pacer && pacer.playing) watchChapterEnd(g.start);
         if (pacer && pacer.playing) watchEyes();
@@ -809,13 +940,43 @@ export async function renderReader(root, docId, mode, navigate) {
       },
       onEnd: finished,
     });
+    // The rest of a dashed word's pieces share the word's time.
+    pacer.onTiming = (g, ms) => {
+      if (mode !== 'rsvp' || g.next - g.start !== 1) return;
+      const ps = dashPieces(g.start);
+      if (!ps) return;
+      let k = 1;
+      const next = () => {
+        if (!pacer.playing || pacer.index !== g.start || k >= ps.length) return;
+        showRsvp(g, [ps[k++]]);
+        pieceTimer = setTimeout(next, ms / ps.length);
+      };
+      clearTimeout(pieceTimer);
+      pieceTimer = setTimeout(next, ms / ps.length);
+    };
     pacer.extraDelay = lingerFor;
     pacer.nameRun = groupRun;
-    pacer.limitGroup = (i, n, auto) => (mode === 'guide' ? sameLineCount(i, n) : auto ? widthCount(i, n) : n);
+    pacer.limitGroup = (i, n, auto) => {
+      if (mode === 'guide') return sameLineCount(i, n);
+      // A dashed word too wide for the line gets a flash to itself.
+      for (let k = i; k < i + n && k < words.length; k++) if (dashPieces(k)) { n = k === i ? 1 : k - i; break; }
+      return auto ? widthCount(i, n) : n;
+    };
     if (mode === 'rsvp') fitRsvpSize();
     pacer.show();
     updateProgress();
     updateContext();
+  }
+
+  // RSVP reached a picture: pause, show it full screen, and go on after it when it's closed.
+  function stopAtFigure(g) {
+    setTimeout(async () => {
+      if (!pacer.playing || pacer.index !== g.start) return;
+      pacer.pause();
+      await openFigure(figIndex(g.words[0]));
+      if (pacer.destroyed || !wrap.isConnected) return;
+      if (pacer.index === g.start) { pacer.seek(Math.min(g.next, words.length - 1)); pacer.play(); }
+    }, 0);
   }
 
   buildStage();
@@ -885,6 +1046,8 @@ export async function renderReader(root, docId, mode, navigate) {
   }, true);
   stage.addEventListener('click', (e) => {
     if (hadSelection) { hadSelection = false; window.getSelection().removeAllRanges(); return; }
+    const figTap = e.target.closest && e.target.closest('.guide-text [data-fig]');
+    if (figTap && !pacer.playing) { openFigure(Number(figTap.dataset.fig)); return; }
     const span = e.target.closest && e.target.closest('.guide-text span[data-i]');
     if (mode === 'guide' && span && !pacer.playing) { pacer.seek(Number(span.dataset.i)); return; }
     if (peeking && !pacer.playing && e.target.closest && e.target.closest('.guide-text.peek')) {
@@ -1020,7 +1183,7 @@ export async function renderReader(root, docId, mode, navigate) {
   // ----- Contents / Bookmarks / Search / Summary panel -----
   const pctOf = (i) => `${Math.round((i / Math.max(1, words.length - 1)) * 100)}%`;
   const chapterTitleAt = (i) => (hasChapters ? topChapters.findLast((c) => c.wordIndex <= i)?.title || '' : '');
-  const snippet = (i, before = 0, n = 12) => words.slice(Math.max(0, i - before), i + n).join(' ');
+  const snippet = (i, before = 0, n = 12) => words.slice(Math.max(0, i - before), i + n).map(shownWord).join(' ');
   let lastPanelTab = null;
   let lastSearch = '';
   async function showPanel(tab) {
@@ -1032,6 +1195,7 @@ export async function renderReader(root, docId, mode, navigate) {
       ['bookmarks', 'Bookmarks'],
       ['search', 'Search'],
       isArticle && ['summary', 'Summary'],
+      ['about', 'About'],
     ].filter(Boolean);
     let current = tab || (tabs.some(([k]) => k === lastPanelTab) ? lastPanelTab : tabs[0][0]);
     const body = h('div', { class: 'panel-body' });
@@ -1049,6 +1213,7 @@ export async function renderReader(root, docId, mode, navigate) {
       if (current === 'contents') drawContents();
       else if (current === 'bookmarks') drawBookmarks();
       else if (current === 'search') drawSearch();
+      else if (current === 'about') drawAbout();
       else drawSummary();
     }
 
@@ -1135,6 +1300,62 @@ export async function renderReader(root, docId, mode, navigate) {
       setTimeout(() => input.focus(), 50);
     }
 
+    // "About this book": the details the publisher put in the EPUB, plus what the app knows.
+    function drawAbout() {
+      const m = doc.meta || {};
+      const rows = [];
+      const row = (label, value) => { if (value) rows.push(h('div', { class: 'about-row' }, h('span', { class: 'about-k' }, label), h('span', { class: 'about-v' }, value))); };
+      const langName = (code) => {
+        try { return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) || code; } catch (_) { return code; }
+      };
+      const niceDate = (d) => {
+        if (/^\d{4}-\d{2}-\d{2}/.test(d)) { const t = new Date(d.slice(0, 10) + 'T12:00:00'); if (!isNaN(t)) return t.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }); }
+        return d;
+      };
+      if (m.titles && m.titles.length) row(m.titles.length > 1 ? 'Titles' : 'Title', m.titles.join(' · '));
+      // People grouped by role: Author, Translator, Editor, Illustrator…
+      const byRole = new Map();
+      for (const p of m.people || []) { if (!byRole.has(p.role)) byRole.set(p.role, []); byRole.get(p.role).push(p.name); }
+      for (const [role, names] of byRole) row(names.length > 1 && !/,/.test(role) ? `${role}s` : role, names.join('; '));
+      row('Edition', m.edition);
+      row('Series', m.series);
+      row('Publisher', m.publisher);
+      const dateLabel = (ev) => (!ev || /^(publication|issued|published)$/i.test(ev) ? 'Published'
+        : /original/i.test(ev) ? 'First published' : /modif|revis/i.test(ev) ? 'Revised' : /creat/i.test(ev) ? 'Created' : `Date (${ev})`);
+      for (const d of m.dates || []) row(dateLabel(d.event), niceDate(d.date));
+      if (m.modified) row('Last revised', niceDate(m.modified));
+      if (m.language && m.language.length) row('Language', m.language.map(langName).join(', '));
+      row('Identifier', (m.identifiers || []).join('\n'));
+      row('Source', m.source);
+      row('Subjects', (m.subjects || []).join('; '));
+      row('Rights', m.rights);
+      const pics = figs.filter(Boolean).length;
+      const appRows = [];
+      const appRow = (label, value) => appRows.push(h('div', { class: 'about-row' }, h('span', { class: 'about-k' }, label), h('span', { class: 'about-v' }, value)));
+      if (doc.source) appRow('From', doc.source);
+      appRow('Added', new Date(doc.addedAt).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }));
+      appRow('Length', `${withoutFigures(words).length.toLocaleString()} words`);
+      if (doc.startAt) appRow('Starts at', `${chapterTitleAt(doc.startAt) || pctOf(doc.startAt)} (front matter skipped; it's in Contents)`);
+      const picRow = pics ? h('span', { class: 'about-v' }, `${pics}`) : null;
+      if (pics) appRows.push(h('div', { class: 'about-row' }, h('span', { class: 'about-k' }, 'Pictures'), picRow));
+      body.append(
+        rows.length ? h('div', { class: 'about' }, rows) : h('p', { class: 'muted small' }, doc.meta ? 'This book carries no publisher details.' : 'No publisher details for this item. Books opened from an EPUB file (version 1.30 on) show them here.'),
+        m.description ? h('p', { class: 'small about-desc' }, m.description) : '',
+        h('h3', { class: 'about-h' }, 'In this app'),
+        h('div', { class: 'about' }, appRows));
+      // Picture storage, worked out from the saved images.
+      if (pics) {
+        (async () => {
+          try {
+            const keys = await db.imageKeys(docId);
+            let bytes = 0;
+            for (const k of keys) { const r = await db.get('images', k); bytes += r?.data?.byteLength || 0; }
+            picRow.textContent = keys.length ? `${pics} (${(bytes / 1048576).toFixed(1)} MB on this phone)` : `${pics} (not on this phone; open the EPUB again to get them)`;
+          } catch (_) { /* leave the count */ }
+        })();
+      }
+    }
+
     function drawSummary() {
       const box = h('div', { class: 'summary' });
       const model = chosenModel(settings);
@@ -1147,7 +1368,7 @@ export async function renderReader(root, docId, mode, navigate) {
       const ask = async () => {
         box.replaceChildren(h('p', { class: 'muted' }, `Claude is reading the article… (${modelInfo(model).name})`));
         try {
-          const passage = words.slice(-40000).join(' ');
+          const passage = withoutFigures(words).slice(-40000).join(' ');
           doc.summary = await summarize({ passage, title: doc.title, model });
           await persist();
           if (current === 'summary') show(doc.summary);
@@ -1336,6 +1557,8 @@ export async function renderReader(root, docId, mode, navigate) {
     pageResize.disconnect();
     document.body.classList.remove('reading');
     pacer.destroy();
+    document.querySelectorAll('.fig-viewer').forEach((x) => x.remove());
+    for (const url of figUrls.values()) if (url) URL.revokeObjectURL(url);
     await persist();
   };
 }
